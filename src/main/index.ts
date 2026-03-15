@@ -135,6 +135,35 @@ ipcMain.handle("theme:switch", (_event, themeId: string) => {
   return assets;
 });
 
+// ── Layout Persistence IPC Handlers ───────────────────────────
+
+const layoutsDir = path.join(
+  app.getPath("home"),
+  ".the-forge",
+  "layouts",
+);
+
+ipcMain.handle("layout:save", async (_event, layout: unknown) => {
+  try {
+    await fs.promises.mkdir(layoutsDir, { recursive: true });
+    const filePath = path.join(layoutsDir, "layout.json");
+    await fs.promises.writeFile(filePath, JSON.stringify(layout, null, 2), "utf-8");
+  } catch (err) {
+    console.error("[layout:save] Failed to save layout:", err);
+  }
+});
+
+ipcMain.handle("layout:load", async () => {
+  try {
+    const filePath = path.join(layoutsDir, "layout.json");
+    const data = await fs.promises.readFile(filePath, "utf-8");
+    return JSON.parse(data);
+  } catch {
+    // File doesn't exist or is invalid — return null
+    return null;
+  }
+});
+
 // ── App lifecycle ─────────────────────────────────────────────
 
 app.on("before-quit", () => {
