@@ -1,4 +1,3 @@
-import { TILE_SIZE } from '../constants';
 import { findPath } from '../layout/tileMap';
 import type { Character, Seat, TileType as TileTypeVal } from '../types';
 import { CharacterState, Direction } from '../types';

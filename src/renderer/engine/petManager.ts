@@ -1,4 +1,3 @@
-import { TILE_SIZE } from '../constants';
 import type { Character } from '../types';
 
 /** Lerp speed: fraction per second toward target position */
