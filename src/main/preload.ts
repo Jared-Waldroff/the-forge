@@ -119,4 +119,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("config:get"),
   setConfig: (key: string, value: unknown) =>
     ipcRenderer.invoke("config:set", key, value),
+
+  // Session persistence
+  saveSeatAssignments: (assignments: unknown) =>
+    ipcRenderer.invoke("session:saveSeatAssignments", assignments),
+  loadSeatAssignments: () =>
+    ipcRenderer.invoke("session:loadSeatAssignments"),
 });

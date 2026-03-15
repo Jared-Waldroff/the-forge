@@ -189,6 +189,8 @@ export interface Character {
   matrixEffectSeeds: number[];
   /** Workspace folder name (only set for multi-root workspaces) */
   folderName?: string;
+  /** Full working directory path for session persistence */
+  workingDir?: string;
   /** Whether this character is walking to the entrance to despawn */
   pendingExit: boolean;
   /** Accumulated time idle at desk (for idle wandering trigger) */

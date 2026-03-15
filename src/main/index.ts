@@ -178,9 +178,54 @@ ipcMain.handle("config:set", (_event, key: string, value: unknown) => {
   configStore.set(key as keyof import("./configStore").AppConfig, value as never);
 });
 
+// ── Session Persistence IPC Handlers ──────────────────────────
+
+const agentsDir = path.join(app.getPath("home"), ".the-forge", "agents");
+const sessionsPath = path.join(agentsDir, "sessions.json");
+
+ipcMain.handle("session:saveSeatAssignments", (_event, assignments: unknown) => {
+  try {
+    fs.mkdirSync(agentsDir, { recursive: true });
+    fs.writeFileSync(sessionsPath, JSON.stringify(assignments, null, 2), "utf-8");
+  } catch (err) {
+    console.error("[session:saveSeatAssignments] Failed:", err);
+  }
+});
+
+ipcMain.handle("session:loadSeatAssignments", () => {
+  try {
+    if (fs.existsSync(sessionsPath)) {
+      const raw = fs.readFileSync(sessionsPath, "utf-8");
+      return JSON.parse(raw);
+    }
+  } catch {
+    // File doesn't exist or is invalid
+  }
+  return null;
+});
+
 // ── App lifecycle ─────────────────────────────────────────────
 
 app.on("before-quit", () => {
+  // Save current seat assignments before quitting
+  try {
+    const agents = agentManager.getAllAgents();
+    if (agents.length > 0) {
+      const seats = agents.map((a) => ({
+        workingDir: a.workingDir,
+        agentId: a.agentId,
+      }));
+      fs.mkdirSync(agentsDir, { recursive: true });
+      fs.writeFileSync(
+        sessionsPath,
+        JSON.stringify({ seats }, null, 2),
+        "utf-8",
+      );
+    }
+  } catch (err) {
+    console.error("[before-quit] Failed to save seat assignments:", err);
+  }
+
   agentManager.killAll();
 });
 

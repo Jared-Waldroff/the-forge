@@ -58,6 +58,9 @@ export class OfficeState {
   subagentMeta: Map<number, { parentAgentId: number; parentToolId: string }> = new Map();
   private nextSubagentId = -1;
 
+  /** Saved seat assignments from previous session, keyed by workingDir */
+  savedSeatAssignments: Map<string, string> = new Map();
+
   /** Meeting system for gathering idle agents */
   meetingManager = new MeetingManager();
   /** Pet system for sub-agent visualization */
@@ -70,6 +73,46 @@ export class OfficeState {
     this.blockedTiles = getBlockedTiles(this.layout.furniture);
     this.furniture = layoutToFurnitureInstances(this.layout.furniture);
     this.walkableTiles = getWalkableTiles(this.tileMap, this.blockedTiles);
+  }
+
+  /**
+   * Load saved seat assignments from a previous session.
+   * Maps workingDir -> seatId so new agents can be assigned to their previous seats.
+   */
+  loadSeatAssignments(assignments: Array<{ workingDir: string; seatId?: string }>): void {
+    this.savedSeatAssignments.clear();
+    for (const a of assignments) {
+      if (a.workingDir && a.seatId) {
+        this.savedSeatAssignments.set(a.workingDir, a.seatId);
+      }
+    }
+  }
+
+  /**
+   * Get the preferred seat for a working directory from saved assignments.
+   * Returns the seat UID if one is saved and still available, otherwise null.
+   */
+  getSavedSeatForDir(workingDir: string): string | null {
+    const seatId = this.savedSeatAssignments.get(workingDir);
+    if (!seatId) return null;
+    const seat = this.seats.get(seatId);
+    if (!seat || seat.assigned) return null;
+    return seatId;
+  }
+
+  /**
+   * Get current seat assignments for all non-subagent characters.
+   * Returns an array of { workingDir, seatId } for session persistence.
+   */
+  getCurrentSeatAssignments(): Array<{ workingDir: string; seatId: string }> {
+    const result: Array<{ workingDir: string; seatId: string }> = [];
+    for (const ch of this.characters.values()) {
+      if (ch.isSubagent) continue;
+      if (ch.workingDir && ch.seatId) {
+        result.push({ workingDir: ch.workingDir, seatId: ch.seatId });
+      }
+    }
+    return result;
   }
 
   /** Rebuild all derived state from a new layout. Reassigns existing characters.
@@ -224,6 +267,7 @@ export class OfficeState {
     preferredSeatId?: string,
     skipSpawnEffect?: boolean,
     folderName?: string,
+    workingDir?: string,
   ): void {
     if (this.characters.has(id)) return;
 
@@ -238,13 +282,17 @@ export class OfficeState {
       hueShift = pick.hueShift;
     }
 
-    // Try preferred seat first, then any free seat
+    // Try preferred seat first, then saved seat for this folder, then any free seat
     let seatId: string | null = null;
     if (preferredSeatId && this.seats.has(preferredSeatId)) {
       const seat = this.seats.get(preferredSeatId)!;
       if (!seat.assigned) {
         seatId = preferredSeatId;
       }
+    }
+    if (!seatId && workingDir) {
+      // Check saved assignments from previous session
+      seatId = this.getSavedSeatForDir(workingDir);
     }
     if (!seatId) {
       seatId = this.findFreeSeat();
@@ -297,6 +345,9 @@ export class OfficeState {
 
     if (folderName) {
       ch.folderName = folderName;
+    }
+    if (workingDir) {
+      ch.workingDir = workingDir;
     }
     if (!skipSpawnEffect) {
       ch.matrixEffect = 'spawn';

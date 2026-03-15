@@ -98,6 +98,33 @@ export function App(): React.ReactElement {
     return () => window.removeEventListener("click", handler);
   }, []);
 
+  // --- Load saved seat assignments from previous session ---
+  useEffect(() => {
+    window.electronAPI.loadSeatAssignments().then((data: { seats?: Array<{ workingDir: string; seatId?: string }> } | null) => {
+      if (data?.seats) {
+        const os = canvasHandleRef.current?.officeState;
+        if (os) {
+          os.loadSeatAssignments(data.seats);
+        }
+      }
+    });
+  }, []);
+
+  // --- Save seat assignments before window unload ---
+  useEffect(() => {
+    const handler = () => {
+      const os = canvasHandleRef.current?.officeState;
+      if (os) {
+        const assignments = os.getCurrentSeatAssignments();
+        if (assignments.length > 0) {
+          window.electronAPI.saveSeatAssignments({ seats: assignments });
+        }
+      }
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, []);
+
   // --- Agent created: add terminal tab + add character to office + sidebar ---
   useEffect(() => {
     const unsubCreated = window.electronAPI.onAgentCreated((event) => {
@@ -124,7 +151,7 @@ export function App(): React.ReactElement {
         // Extract folder name from cwd for display
         const parts = event.cwd ? event.cwd.split("/") : [];
         const folderName = parts[parts.length - 1] || event.name;
-        os.addAgent(numId, undefined, undefined, undefined, false, folderName);
+        os.addAgent(numId, undefined, undefined, undefined, false, folderName, event.cwd);
         os.setAgentActive(numId, true);
       }
     });
