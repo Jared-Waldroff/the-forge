@@ -1,0 +1,29 @@
+appId: com.theforge.app
+productName: The Forge
+directories:
+  output: release
+  buildResources: build
+mac:
+  category: public.app-category.developer-tools
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+  icon: build/icon.icns
+dmg:
+  contents:
+    - x: 130
+      y: 220
+    - x: 410
+      y: 220
+      type: link
+      path: /Applications
+files:
+  - dist/**/*
+  - themes/**/*
+  - "!node_modules/**/*"
+extraResources:
+  - from: themes
+    to: themes
+asar: true
