@@ -6,7 +6,10 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const watch = process.argv.includes("--watch");
 
 const buildOptions = {
-  entryPoints: [resolve(__dirname, "src/main/index.ts")],
+  entryPoints: [
+    resolve(__dirname, "src/main/index.ts"),
+    resolve(__dirname, "src/main/preload.ts"),
+  ],
   bundle: true,
   platform: "node",
   target: "node20",
