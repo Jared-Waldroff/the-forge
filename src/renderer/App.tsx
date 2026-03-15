@@ -1,8 +1,105 @@
-import React from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
+import { TerminalPanel } from "./terminal/TerminalPanel";
+import { useTerminalStore } from "./terminal/terminalStore";
+
+const MIN_TERMINAL_HEIGHT = 120;
+const DEFAULT_TERMINAL_HEIGHT = 200;
 
 export function App(): React.ReactElement {
+  const {
+    isMaximized,
+    setIsMaximized,
+    addTab,
+    removeTab,
+    updateTabStatus,
+  } = useTerminalStore();
+
+  const [terminalHeight, setTerminalHeight] = useState(DEFAULT_TERMINAL_HEIGHT);
+  const isDraggingRef = useRef(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  // Listen for agent lifecycle events
+  useEffect(() => {
+    const unsubCreated = window.electronAPI.onAgentCreated((event) => {
+      addTab(event.agentId, event.name);
+    });
+    return unsubCreated;
+  }, [addTab]);
+
+  useEffect(() => {
+    const unsubRemoved = window.electronAPI.onAgentRemoved((event) => {
+      removeTab(event.agentId);
+    });
+    return unsubRemoved;
+  }, [removeTab]);
+
+  useEffect(() => {
+    const unsubStatus = window.electronAPI.onAgentStatusChange((event) => {
+      const status = event.status as "active" | "waiting" | "error" | "idle";
+      updateTabStatus(event.agentId, status);
+    });
+    return unsubStatus;
+  }, [updateTabStatus]);
+
+  // Keyboard shortcut: Cmd+Shift+T to toggle maximize
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.metaKey && e.shiftKey && e.key === "T") {
+        e.preventDefault();
+        setIsMaximized(!isMaximized);
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [isMaximized, setIsMaximized]);
+
+  // "+" button handler
+  const handleNewAgent = useCallback(async () => {
+    const dir = await window.electronAPI.selectDirectory();
+    if (dir) {
+      await window.electronAPI.spawnAgent(dir);
+    }
+  }, []);
+
+  // Draggable divider handlers
+  const handleDividerMouseDown = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault();
+      isDraggingRef.current = true;
+
+      const startY = e.clientY;
+      const startHeight = terminalHeight;
+
+      const onMouseMove = (moveEvent: MouseEvent) => {
+        if (!isDraggingRef.current) return;
+        const delta = startY - moveEvent.clientY;
+        const maxHeight = window.innerHeight * 0.8;
+        const newHeight = Math.min(
+          maxHeight,
+          Math.max(MIN_TERMINAL_HEIGHT, startHeight + delta),
+        );
+        setTerminalHeight(newHeight);
+      };
+
+      const onMouseUp = () => {
+        isDraggingRef.current = false;
+        document.removeEventListener("mousemove", onMouseMove);
+        document.removeEventListener("mouseup", onMouseUp);
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+      };
+
+      document.addEventListener("mousemove", onMouseMove);
+      document.addEventListener("mouseup", onMouseUp);
+      document.body.style.cursor = "row-resize";
+      document.body.style.userSelect = "none";
+    },
+    [terminalHeight],
+  );
+
   return (
     <div
+      ref={containerRef}
       style={{
         display: "flex",
         flexDirection: "column",
@@ -48,6 +145,7 @@ export function App(): React.ReactElement {
           }}
         >
           <button
+            onClick={handleNewAgent}
             style={{
               width: 36,
               height: 36,
@@ -71,11 +169,11 @@ export function App(): React.ReactElement {
 
         {/* Canvas + Terminal */}
         <div style={{ display: "flex", flexDirection: "column", flex: 1 }}>
-          {/* Canvas Placeholder */}
+          {/* Canvas Placeholder - hidden when maximized */}
           <div
             style={{
               flex: 1,
-              display: "flex",
+              display: isMaximized ? "none" : "flex",
               alignItems: "center",
               justifyContent: "center",
               color: "#3a3a4e",
@@ -85,20 +183,42 @@ export function App(): React.ReactElement {
             Canvas
           </div>
 
-          {/* Terminal Placeholder */}
+          {/* Draggable divider - hidden when maximized */}
+          {!isMaximized && (
+            <div
+              onMouseDown={handleDividerMouseDown}
+              style={{
+                height: 4,
+                cursor: "row-resize",
+                background: "transparent",
+                flexShrink: 0,
+                position: "relative",
+              }}
+            >
+              <div
+                style={{
+                  position: "absolute",
+                  top: 1,
+                  left: 0,
+                  right: 0,
+                  height: 1,
+                  background: "#1a1a2e",
+                }}
+              />
+            </div>
+          )}
+
+          {/* Terminal Panel */}
           <div
             style={{
-              height: 200,
-              borderTop: "1px solid #1a1a2e",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              color: "#3a3a4e",
-              fontSize: 14,
+              height: isMaximized ? "100%" : terminalHeight,
+              flex: isMaximized ? 1 : undefined,
+              borderTop: isMaximized ? "1px solid #1a1a2e" : "none",
               flexShrink: 0,
+              overflow: "hidden",
             }}
           >
-            Terminal
+            <TerminalPanel />
           </div>
         </div>
       </div>
