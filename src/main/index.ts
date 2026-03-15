@@ -4,6 +4,7 @@ import fs from "fs";
 import { spawn } from "child_process";
 import { AgentManager } from "./agentManager";
 import { ThemeManager } from "./themeManager";
+import { ConfigStore } from "./configStore";
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -15,6 +16,7 @@ const themesDir = isDev
   ? path.join(__dirname, "..", "..", "themes")
   : path.join(process.resourcesPath, "themes");
 const themeManager = new ThemeManager(themesDir);
+let configStore: ConfigStore | null = null;
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -164,13 +166,29 @@ ipcMain.handle("layout:load", async () => {
   }
 });
 
+// ── Config IPC Handlers ───────────────────────────────────────
+
+ipcMain.handle("config:get", () => {
+  if (!configStore) configStore = new ConfigStore();
+  return configStore.getAll();
+});
+
+ipcMain.handle("config:set", (_event, key: string, value: unknown) => {
+  if (!configStore) configStore = new ConfigStore();
+  configStore.set(key as keyof import("./configStore").AppConfig, value as never);
+});
+
 // ── App lifecycle ─────────────────────────────────────────────
 
 app.on("before-quit", () => {
   agentManager.killAll();
 });
 
-app.whenReady().then(createWindow);
+app.whenReady().then(() => {
+  // Initialize ConfigStore after app is ready (needs app.getPath)
+  configStore = new ConfigStore();
+  createWindow();
+});
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") {

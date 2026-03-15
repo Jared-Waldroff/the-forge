@@ -5,6 +5,10 @@ import { OfficeCanvas, OfficeCanvasHandle } from "./components/OfficeCanvas";
 import { AgentSidebar, AgentInfo as SidebarAgentInfo } from "./sidebar/AgentSidebar";
 import { fileTreeStore } from "./sidebar/fileTreeStore";
 import { useFileTreeStore } from "./sidebar/fileTreeStore";
+import { TitleBar } from "./components/TitleBar";
+import { SettingsModal } from "./components/SettingsModal";
+import { useToast } from "./components/Toast";
+import { ZoomControls } from "./components/ZoomControls";
 
 const MIN_TERMINAL_HEIGHT = 120;
 const DEFAULT_TERMINAL_HEIGHT = 200;
@@ -53,6 +57,12 @@ export function App(): React.ReactElement {
   const isDraggingRef = useRef(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasHandleRef = useRef<OfficeCanvasHandle>(null);
+
+  // --- Settings modal ---
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // --- Toast notifications ---
+  const { showToast, ToastContainer } = useToast();
 
   // --- Sidebar agent list ---
   const [sidebarAgents, setSidebarAgents] = useState<SidebarAgentInfo[]>([]);
@@ -334,24 +344,16 @@ export function App(): React.ReactElement {
       }}
     >
       {/* Title Bar */}
-      <div
-        style={{
-          height: 36,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          // @ts-expect-error Electron-specific CSS property
-          WebkitAppRegion: "drag",
-          userSelect: "none",
-          fontSize: 13,
-          fontWeight: 600,
-          color: "#9090a0",
-          borderBottom: "1px solid #1a1a2e",
-          flexShrink: 0,
-        }}
-      >
-        The Forge
-      </div>
+      <TitleBar onOpenSettings={() => setSettingsOpen(true)} />
+
+      {/* Settings Modal */}
+      <SettingsModal
+        isOpen={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+      />
+
+      {/* Toast Notifications */}
+      <ToastContainer />
 
       {/* Main Content */}
       <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
@@ -372,12 +374,14 @@ export function App(): React.ReactElement {
               flex: 1,
               display: isMaximized ? "none" : "flex",
               minHeight: 0,
+              position: "relative",
             }}
           >
             <OfficeCanvas
               ref={canvasHandleRef}
               onSelectCharacter={handleSelectCharacter}
             />
+            <ZoomControls canvasRef={canvasHandleRef} />
           </div>
 
           {/* Draggable divider - hidden when maximized */}

@@ -927,6 +927,54 @@ export const OfficeCanvas = forwardRef<OfficeCanvasHandle, OfficeCanvasProps>(
       return () => window.removeEventListener('keydown', handleKeyDown);
     }, [applyLayout]);
 
+    // --- External zoom controls (via custom event from ZoomControls) ---
+    useEffect(() => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+
+      const handleForgeZoom = (e: Event) => {
+        const detail = (e as CustomEvent).detail as { direction?: number; reset?: boolean };
+        const cam = cameraRef.current;
+
+        if (detail.reset) {
+          const defaultZoom = Math.max(ZOOM_MIN, Math.round(window.devicePixelRatio * ZOOM_DEFAULT_DPR_FACTOR));
+          cam.zoom = defaultZoom;
+          cam.panX = 0;
+          cam.panY = 0;
+          return;
+        }
+
+        if (detail.direction !== undefined) {
+          const newZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, cam.zoom + detail.direction));
+          if (newZoom === cam.zoom) return;
+
+          // Zoom toward canvas center
+          const canvasW = canvas.width;
+          const canvasH = canvas.height;
+          const centerX = canvasW / 2;
+          const centerY = canvasH / 2;
+
+          const worldX = (centerX - cam.offsetX) / cam.zoom;
+          const worldY = (centerY - cam.offsetY) / cam.zoom;
+
+          cam.zoom = newZoom;
+
+          const os = officeStateRef.current;
+          if (os) {
+            const mapW = os.layout.cols * TILE_SIZE * newZoom;
+            const mapH = os.layout.rows * TILE_SIZE * newZoom;
+            const baseOffsetX = Math.floor((canvasW - mapW) / 2);
+            const baseOffsetY = Math.floor((canvasH - mapH) / 2);
+            cam.panX = Math.round(centerX - baseOffsetX - worldX * newZoom);
+            cam.panY = Math.round(centerY - baseOffsetY - worldY * newZoom);
+          }
+        }
+      };
+
+      canvas.addEventListener('forge:zoom', handleForgeZoom);
+      return () => canvas.removeEventListener('forge:zoom', handleForgeZoom);
+    }, []);
+
     // --- Editor toolbar callbacks ---
     const handleToolChange = useCallback((tool: EditTool) => {
       const es = editorRef.current;
