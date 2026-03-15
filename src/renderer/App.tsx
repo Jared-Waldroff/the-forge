@@ -9,6 +9,7 @@ import { TitleBar } from "./components/TitleBar";
 import { SettingsModal } from "./components/SettingsModal";
 import { useToast } from "./components/Toast";
 import { ZoomControls } from "./components/ZoomControls";
+import { playNotificationChime, setMasterVolume, unlockAudio } from "./audio/soundManager";
 
 const MIN_TERMINAL_HEIGHT = 120;
 const DEFAULT_TERMINAL_HEIGHT = 200;
@@ -68,6 +69,34 @@ export function App(): React.ReactElement {
   const [sidebarAgents, setSidebarAgents] = useState<SidebarAgentInfo[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const { activeFiles } = useFileTreeStore();
+
+  // --- Sound config ---
+  const soundEnabledRef = useRef(true);
+  const audioUnlockedRef = useRef(false);
+
+  // Load sound config on mount
+  useEffect(() => {
+    window.electronAPI.getConfig().then((config: Record<string, unknown>) => {
+      if (typeof config.soundEnabled === "boolean") {
+        soundEnabledRef.current = config.soundEnabled;
+      }
+      if (typeof config.masterVolume === "number") {
+        setMasterVolume(config.masterVolume);
+      }
+    });
+  }, []);
+
+  // Unlock Web Audio on first click anywhere in the app
+  useEffect(() => {
+    const handler = () => {
+      if (!audioUnlockedRef.current) {
+        unlockAudio();
+        audioUnlockedRef.current = true;
+      }
+    };
+    window.addEventListener("click", handler, { once: true });
+    return () => window.removeEventListener("click", handler);
+  }, []);
 
   // --- Agent created: add terminal tab + add character to office + sidebar ---
   useEffect(() => {
@@ -147,6 +176,10 @@ export function App(): React.ReactElement {
         os.clearPermissionBubble(numId);
       } else if (status === "waiting") {
         os.showWaitingBubble(numId);
+        // Play notification chime if sound is enabled
+        if (soundEnabledRef.current) {
+          playNotificationChime();
+        }
       } else if (status === "idle") {
         os.setAgentActive(numId, false);
         os.setAgentTool(numId, null);
