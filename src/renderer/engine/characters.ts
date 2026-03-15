@@ -15,6 +15,11 @@ import type { CharacterSprites } from '../sprites/spriteData';
 import type { Character, Seat, SpriteData, TileType as TileTypeVal } from '../types';
 import { CharacterState, Direction } from '../types';
 
+/** Seconds idle at desk before eligible for idle wandering */
+const IDLE_WANDER_THRESHOLD_SEC = 10;
+/** Per-second probability of starting an idle wander when threshold is met */
+const IDLE_WANDER_CHANCE_PER_SEC = 0.05;
+
 /** Tools that show reading animation instead of typing */
 const READING_TOOLS = new Set(['Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch']);
 
@@ -52,14 +57,18 @@ export function createCharacter(
   seatId: string | null,
   seat: Seat | null,
   hueShift = 0,
+  entranceTile?: { col: number; row: number } | null,
 ): Character {
-  const col = seat ? seat.seatCol : 1;
-  const row = seat ? seat.seatRow : 1;
+  // If entranceTile is provided, spawn there and walk to seat;
+  // otherwise spawn directly at the seat (legacy behavior).
+  const spawnAtEntrance = entranceTile && seat;
+  const col = spawnAtEntrance ? entranceTile.col : seat ? seat.seatCol : 1;
+  const row = spawnAtEntrance ? entranceTile.row : seat ? seat.seatRow : 1;
   const center = tileCenter(col, row);
   return {
     id,
-    state: CharacterState.WORKING,
-    dir: seat ? seat.facingDir : Direction.DOWN,
+    state: spawnAtEntrance ? CharacterState.WALK : CharacterState.WORKING,
+    dir: spawnAtEntrance ? Direction.DOWN : seat ? seat.facingDir : Direction.DOWN,
     x: center.x,
     y: center.y,
     tileCol: col,
@@ -84,6 +93,8 @@ export function createCharacter(
     matrixEffect: null,
     matrixEffectTimer: 0,
     matrixEffectSeeds: [],
+    pendingExit: false,
+    idleAtDeskTimer: 0,
   };
 }
 
@@ -107,15 +118,35 @@ export function updateCharacter(
       if (!ch.isActive) {
         if (ch.seatTimer > 0) {
           ch.seatTimer -= dt;
+          // Track idle-at-desk time for idle wandering
+          ch.idleAtDeskTimer += dt;
+          // Idle wandering: after 10+ seconds at desk, random chance to get up
+          if (ch.idleAtDeskTimer >= IDLE_WANDER_THRESHOLD_SEC && walkableTiles.length > 0) {
+            if (Math.random() < IDLE_WANDER_CHANCE_PER_SEC * dt) {
+              ch.seatTimer = 0;
+              ch.idleAtDeskTimer = 0;
+              ch.state = CharacterState.IDLE;
+              ch.frame = 0;
+              ch.frameTimer = 0;
+              ch.wanderTimer = 0; // wander immediately
+              ch.wanderCount = 0;
+              ch.wanderLimit = randomInt(1, 3); // short wander
+              break;
+            }
+          }
           break;
         }
         ch.seatTimer = 0; // clear sentinel
+        ch.idleAtDeskTimer = 0;
         ch.state = CharacterState.IDLE;
         ch.frame = 0;
         ch.frameTimer = 0;
         ch.wanderTimer = randomRange(WANDER_PAUSE_MIN_SEC, WANDER_PAUSE_MAX_SEC);
         ch.wanderCount = 0;
         ch.wanderLimit = randomInt(WANDER_MOVES_BEFORE_REST_MIN, WANDER_MOVES_BEFORE_REST_MAX);
+      } else {
+        // Reset idle-at-desk timer when actively working
+        ch.idleAtDeskTimer = 0;
       }
       break;
     }

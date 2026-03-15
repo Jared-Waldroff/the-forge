@@ -35,6 +35,8 @@ import type {
 import { CharacterState, Direction } from '../types';
 import { createCharacter, updateCharacter } from './characters';
 import { matrixEffectSeeds } from './matrixEffect';
+import { MeetingManager } from './meetingManager';
+import { PetManager } from './petManager';
 
 export class OfficeState {
   layout: OfficeLayout;
@@ -55,6 +57,11 @@ export class OfficeState {
   /** Reverse lookup: sub-agent character ID -> parent info */
   subagentMeta: Map<number, { parentAgentId: number; parentToolId: string }> = new Map();
   private nextSubagentId = -1;
+
+  /** Meeting system for gathering idle agents */
+  meetingManager = new MeetingManager();
+  /** Pet system for sub-agent visualization */
+  petManager = new PetManager();
 
   constructor(layout?: OfficeLayout) {
     this.layout = layout || createDefaultLayout();
@@ -243,11 +250,38 @@ export class OfficeState {
       seatId = this.findFreeSeat();
     }
 
+    // Determine entrance tile for walk-in animation
+    const entranceTile = this.getEntranceTile();
+
     let ch: Character;
     if (seatId) {
       const seat = this.seats.get(seatId)!;
       seat.assigned = true;
-      ch = createCharacter(id, palette, seatId, seat, hueShift);
+      ch = createCharacter(id, palette, seatId, seat, hueShift, entranceTile);
+      // If spawning at entrance, pathfind to seat
+      if (entranceTile) {
+        const path = this.withOwnSeatUnblocked(ch, () =>
+          findPath(
+            entranceTile.col,
+            entranceTile.row,
+            seat.seatCol,
+            seat.seatRow,
+            this.tileMap,
+            this.blockedTiles,
+          ),
+        );
+        if (path.length > 0) {
+          ch.path = path;
+        } else {
+          // No path from entrance -- just place at seat directly
+          ch.tileCol = seat.seatCol;
+          ch.tileRow = seat.seatRow;
+          ch.x = seat.seatCol * TILE_SIZE + TILE_SIZE / 2;
+          ch.y = seat.seatRow * TILE_SIZE + TILE_SIZE / 2;
+          ch.state = CharacterState.WORKING;
+          ch.dir = seat.facingDir;
+        }
+      }
     } else {
       // No seats -- spawn at random walkable tile
       const spawn =
@@ -276,6 +310,7 @@ export class OfficeState {
     const ch = this.characters.get(id);
     if (!ch) return;
     if (ch.matrixEffect === 'despawn') return; // already despawning
+    if (ch.pendingExit) return; // already walking to exit
     // Free seat and clear selection immediately
     if (ch.seatId) {
       const seat = this.seats.get(ch.seatId);
@@ -283,7 +318,31 @@ export class OfficeState {
     }
     if (this.selectedAgentId === id) this.selectedAgentId = null;
     if (this.cameraFollowId === id) this.cameraFollowId = null;
-    // Start despawn animation instead of immediate delete
+    // Clean up meeting tracking
+    this.meetingManager.removeCharacter(id);
+    // Clean up pets for this agent
+    this.petManager.removeAllPetsForParent(id);
+
+    // Try to walk to entrance first, then despawn there
+    const entrance = this.getEntranceTile();
+    if (entrance) {
+      const path = this.withOwnSeatUnblocked(ch, () =>
+        findPath(ch.tileCol, ch.tileRow, entrance.col, entrance.row, this.tileMap, this.blockedTiles),
+      );
+      if (path.length > 0) {
+        ch.pendingExit = true;
+        ch.isActive = false;
+        ch.path = path;
+        ch.moveProgress = 0;
+        ch.state = CharacterState.WALK;
+        ch.frame = 0;
+        ch.frameTimer = 0;
+        ch.bubbleType = null;
+        ch.seatId = null; // seat already freed above
+        return;
+      }
+    }
+    // No path to entrance or no entrance -- despawn in place
     ch.matrixEffect = 'despawn';
     ch.matrixEffectTimer = 0;
     ch.matrixEffectSeeds = matrixEffectSeeds();
@@ -673,6 +732,16 @@ export class OfficeState {
         continue; // skip normal FSM while effect is active
       }
 
+      // Handle pending exit: when walk completes, start despawn effect
+      if (ch.pendingExit && ch.state !== CharacterState.WALK) {
+        ch.pendingExit = false;
+        ch.matrixEffect = 'despawn';
+        ch.matrixEffectTimer = 0;
+        ch.matrixEffectSeeds = matrixEffectSeeds();
+        ch.bubbleType = null;
+        continue;
+      }
+
       // Temporarily unblock own seat so character can pathfind to it
       this.withOwnSeatUnblocked(ch, () =>
         updateCharacter(ch, dt, this.walkableTiles, this.seats, this.tileMap, this.blockedTiles),
@@ -691,6 +760,20 @@ export class OfficeState {
     for (const id of toDelete) {
       this.characters.delete(id);
     }
+
+    // Update meeting system
+    this.meetingManager.update(
+      dt,
+      this.characters,
+      this.getMeetingAreaTile(),
+      this.tileMap,
+      this.blockedTiles,
+      this.seats,
+      this.walkableTiles,
+    );
+
+    // Update pet system
+    this.petManager.update(dt, this.characters);
   }
 
   getCharacters(): Character[] {
@@ -716,5 +799,88 @@ export class OfficeState {
       }
     }
     return null;
+  }
+
+  /**
+   * Get the entrance tile position. Looks for the first walkable tile on
+   * the bottom row, then right column, then left column. Falls back to
+   * the first walkable tile or (0, 0).
+   */
+  getEntranceTile(): { col: number; row: number } | null {
+    const rows = this.tileMap.length;
+    const cols = rows > 0 ? this.tileMap[0].length : 0;
+    if (rows === 0 || cols === 0) return null;
+
+    // Try bottom row first (typical entrance location)
+    for (let c = 0; c < cols; c++) {
+      if (isWalkable(c, rows - 1, this.tileMap, this.blockedTiles)) {
+        return { col: c, row: rows - 1 };
+      }
+    }
+    // Try right column
+    for (let r = rows - 1; r >= 0; r--) {
+      if (isWalkable(cols - 1, r, this.tileMap, this.blockedTiles)) {
+        return { col: cols - 1, row: r };
+      }
+    }
+    // Try left column
+    for (let r = rows - 1; r >= 0; r--) {
+      if (isWalkable(0, r, this.tileMap, this.blockedTiles)) {
+        return { col: 0, row: r };
+      }
+    }
+    // Fallback: first walkable tile
+    if (this.walkableTiles.length > 0) {
+      return this.walkableTiles[0];
+    }
+    return null;
+  }
+
+  /**
+   * Get the meeting area tile. Defaults to the center of the walkable area.
+   */
+  getMeetingAreaTile(): { col: number; row: number } {
+    const rows = this.tileMap.length;
+    const cols = rows > 0 ? this.tileMap[0].length : 0;
+    // Try the center of the map first
+    const centerCol = Math.floor(cols / 2);
+    const centerRow = Math.floor(rows / 2);
+    if (isWalkable(centerCol, centerRow, this.tileMap, this.blockedTiles)) {
+      return { col: centerCol, row: centerRow };
+    }
+    // Find the walkable tile closest to center
+    let bestTile = { col: centerCol, row: centerRow };
+    let bestDist = Infinity;
+    for (const t of this.walkableTiles) {
+      const d = Math.abs(t.col - centerCol) + Math.abs(t.row - centerRow);
+      if (d < bestDist) {
+        bestDist = d;
+        bestTile = t;
+      }
+    }
+    return bestTile;
+  }
+
+  /** Trigger a meeting for all idle characters (manual trigger via context menu) */
+  triggerMeeting(): void {
+    this.meetingManager.triggerMeeting(
+      this.characters,
+      this.getMeetingAreaTile(),
+      this.tileMap,
+      this.blockedTiles,
+      this.seats,
+      this.walkableTiles,
+    );
+  }
+
+  /** Add a pet for sub-agent visualization */
+  addPet(parentId: number, petId: string): void {
+    const parentChar = this.characters.get(parentId);
+    this.petManager.addPet(parentId, petId, parentChar);
+  }
+
+  /** Remove a pet (triggers farewell animation) */
+  removePet(petId: string): void {
+    this.petManager.removePet(petId);
   }
 }

@@ -79,6 +79,9 @@ export const OfficeCanvas = forwardRef<OfficeCanvasHandle, OfficeCanvasProps>(
     // Force re-render counter (incremented when undo/redo changes toolbar state)
     const [, forceRender] = useState(0);
 
+    // Context menu state for "Call Meeting" option
+    const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+
     // EditorRenderState passed to the renderer each frame
     const editorRenderRef = useRef<EditorRenderState>({
       showGrid: false,
@@ -430,6 +433,9 @@ export const OfficeCanvas = forwardRef<OfficeCanvasHandle, OfficeCanvasProps>(
     // --- Click: select character or editor action ---
     const handleClick = useCallback(
       (e: React.MouseEvent<HTMLCanvasElement>) => {
+        // Dismiss context menu on any click
+        setContextMenu(null);
+
         // Don't select on drag-release
         if (dragRef.current.isDragging) return;
 
@@ -808,9 +814,25 @@ export const OfficeCanvas = forwardRef<OfficeCanvasHandle, OfficeCanvasProps>(
         const cy = e.clientY - rect.top;
         const tile = screenToTile(cx, cy);
         onContextRef.current?.(e.clientX, e.clientY, tile.col, tile.row);
+        // Show our built-in context menu
+        setContextMenu({ x: cx, y: cy });
       },
       [screenToTile],
     );
+
+    // Dismiss context menu on click elsewhere
+    const handleDismissContextMenu = useCallback(() => {
+      setContextMenu(null);
+    }, []);
+
+    // Handle "Call Meeting" from context menu
+    const handleCallMeeting = useCallback(() => {
+      const os = officeStateRef.current;
+      if (os) {
+        os.triggerMeeting();
+      }
+      setContextMenu(null);
+    }, []);
 
     // --- Keyboard shortcuts ---
     useEffect(() => {
@@ -973,6 +995,7 @@ export const OfficeCanvas = forwardRef<OfficeCanvasHandle, OfficeCanvasProps>(
           overflow: 'hidden',
           position: 'relative',
         }}
+        onClick={handleDismissContextMenu}
       >
         <canvas
           ref={canvasRef}
@@ -990,6 +1013,42 @@ export const OfficeCanvas = forwardRef<OfficeCanvasHandle, OfficeCanvasProps>(
             cursor: dragRef.current.isDragging ? 'grabbing' : 'default',
           }}
         />
+        {contextMenu && (
+          <div
+            style={{
+              position: 'absolute',
+              left: contextMenu.x,
+              top: contextMenu.y,
+              backgroundColor: '#1e1e2e',
+              border: '1px solid #444',
+              borderRadius: 4,
+              padding: '2px 0',
+              zIndex: 1000,
+              minWidth: 140,
+              boxShadow: '0 4px 12px rgba(0,0,0,0.5)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              style={{
+                padding: '6px 12px',
+                cursor: 'pointer',
+                color: '#cdd6f4',
+                fontSize: 12,
+                fontFamily: 'system-ui, sans-serif',
+              }}
+              onMouseEnter={(e) => {
+                (e.currentTarget as HTMLDivElement).style.backgroundColor = '#313244';
+              }}
+              onMouseLeave={(e) => {
+                (e.currentTarget as HTMLDivElement).style.backgroundColor = 'transparent';
+              }}
+              onClick={handleCallMeeting}
+            >
+              Call Meeting
+            </div>
+          </div>
+        )}
         {editorActive && (
           <EditorToolbar
             activeTool={editorTool}
