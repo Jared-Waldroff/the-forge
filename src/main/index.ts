@@ -1,11 +1,18 @@
 import { app, BrowserWindow, dialog, ipcMain } from "electron";
 import path from "path";
 import { AgentManager } from "./agentManager";
+import { ThemeManager } from "./themeManager";
 
 let mainWindow: BrowserWindow | null = null;
 
 const isDev = !app.isPackaged;
 const agentManager = new AgentManager();
+
+// Resolve themes directory: in dev use project root, in production use app resources
+const themesDir = isDev
+  ? path.join(__dirname, "..", "..", "themes")
+  : path.join(process.resourcesPath, "themes");
+const themeManager = new ThemeManager(themesDir);
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -64,6 +71,23 @@ ipcMain.handle("pty:input", (_event, agentId: string, data: string) => {
 
 ipcMain.handle("pty:resize", (_event, agentId: string, cols: number, rows: number) => {
   agentManager.resizePty(agentId, cols, rows);
+});
+
+// ── Theme IPC Handlers ────────────────────────────────────────
+
+ipcMain.handle("theme:list", () => {
+  return themeManager.listThemes();
+});
+
+ipcMain.handle("theme:switch", (_event, themeId: string) => {
+  const assets = themeManager.loadTheme(themeId);
+
+  // Notify renderer that the theme has been loaded
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("theme:loaded", assets);
+  }
+
+  return assets;
 });
 
 // ── App lifecycle ─────────────────────────────────────────────
