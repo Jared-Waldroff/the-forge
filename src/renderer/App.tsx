@@ -74,7 +74,10 @@ export function App(): React.ReactElement {
   const soundEnabledRef = useRef(true);
   const audioUnlockedRef = useRef(false);
 
-  // Load sound config on mount
+  // --- First-run experience ---
+  const [isFirstRun, setIsFirstRun] = useState(false);
+
+  // Load config on mount (sound + first-run)
   useEffect(() => {
     window.electronAPI.getConfig().then((config: Record<string, unknown>) => {
       if (typeof config.soundEnabled === "boolean") {
@@ -82,6 +85,9 @@ export function App(): React.ReactElement {
       }
       if (typeof config.masterVolume === "number") {
         setMasterVolume(config.masterVolume);
+      }
+      if (config.firstRunComplete === false) {
+        setIsFirstRun(true);
       }
     });
   }, []);
@@ -145,6 +151,12 @@ export function App(): React.ReactElement {
       });
       setSelectedAgentId(event.agentId);
 
+      // Complete first-run experience after first agent is spawned
+      if (isFirstRun) {
+        setIsFirstRun(false);
+        window.electronAPI.setConfig("firstRunComplete", true);
+      }
+
       const numId = getOrCreateNumericId(event.agentId);
       const os = canvasHandleRef.current?.officeState;
       if (os) {
@@ -156,7 +168,7 @@ export function App(): React.ReactElement {
       }
     });
     return unsubCreated;
-  }, [addTab]);
+  }, [addTab, isFirstRun]);
 
   // --- Agent removed: remove terminal tab + remove character + sidebar ---
   useEffect(() => {
@@ -424,6 +436,7 @@ export function App(): React.ReactElement {
           activeFiles={activeFiles}
           onSelectAgent={handleSelectAgent}
           onSpawnAgent={handleNewAgent}
+          pulseAddButton={isFirstRun}
         />
 
         {/* Canvas + Terminal */}

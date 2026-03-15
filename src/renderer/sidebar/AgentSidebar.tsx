@@ -16,10 +16,31 @@ export interface AgentSidebarProps {
   activeFiles: Map<string, FileActiveStatus>;
   onSelectAgent: (agentId: string) => void;
   onSpawnAgent: () => void;
+  /** When true, the "+" button pulses to guide first-run users */
+  pulseAddButton?: boolean;
 }
 
 const COLLAPSED_WIDTH = 56;
 const EXPANDED_WIDTH = 260;
+
+/** CSS keyframe animation for the first-run pulsing glow effect */
+const PULSE_STYLE_ID = "forge-pulse-style";
+function ensurePulseStyle(): void {
+  if (document.getElementById(PULSE_STYLE_ID)) return;
+  const style = document.createElement("style");
+  style.id = PULSE_STYLE_ID;
+  style.textContent = `
+    @keyframes forge-pulse-glow {
+      0% { box-shadow: 0 0 4px rgba(99, 102, 241, 0.4); border-color: #6366f1; }
+      50% { box-shadow: 0 0 16px rgba(99, 102, 241, 0.8), 0 0 32px rgba(99, 102, 241, 0.3); border-color: #818cf8; }
+      100% { box-shadow: 0 0 4px rgba(99, 102, 241, 0.4); border-color: #6366f1; }
+    }
+    .forge-pulse-add-btn {
+      animation: forge-pulse-glow 2s ease-in-out infinite;
+    }
+  `;
+  document.head.appendChild(style);
+}
 
 export function AgentSidebar({
   agents,
@@ -27,7 +48,11 @@ export function AgentSidebar({
   activeFiles,
   onSelectAgent,
   onSpawnAgent,
+  pulseAddButton = false,
 }: AgentSidebarProps): React.ReactElement {
+  // Inject pulse animation CSS if needed
+  if (pulseAddButton) ensurePulseStyle();
+
   const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
 
   const handleAgentClick = useCallback(
@@ -160,6 +185,7 @@ export function AgentSidebar({
           >
             <button
               onClick={onSpawnAgent}
+              className={pulseAddButton ? "forge-pulse-add-btn" : undefined}
               style={{
                 width: "100%",
                 height: 32,
@@ -211,6 +237,7 @@ export function AgentSidebar({
           {/* Spawn button (collapsed) */}
           <button
             onClick={onSpawnAgent}
+            className={pulseAddButton ? "forge-pulse-add-btn" : undefined}
             style={{
               width: 40,
               height: 40,
