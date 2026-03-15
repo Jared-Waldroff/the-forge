@@ -1,0 +1,31 @@
+{
+  "id": "office",
+  "name": "The Modern Forge",
+  "description": "Tech startup office",
+  "icon": "🏢",
+  "palette": {
+    "primary": "#6366f1",
+    "secondary": "#a0a0c0",
+    "background": "#1a1a2e",
+    "accent": "#22c55e"
+  },
+  "ambient": {
+    "effects": ["screen_glow"],
+    "sounds": []
+  },
+  "characters": {
+    "types": ["Developer", "Lead", "PM", "Designer", "QA", "DevOps"],
+    "idleActions": {
+      "atDesk": ["stretch", "look_around", "lean_back"],
+      "wandering": ["coffee_machine", "water_cooler"]
+    }
+  },
+  "entrance": {
+    "type": "door",
+    "animation": "glass_door"
+  },
+  "meetingArea": {
+    "type": "meeting_pod",
+    "radius": 2
+  }
+}
