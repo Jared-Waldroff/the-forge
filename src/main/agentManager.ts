@@ -3,11 +3,15 @@ import * as pty from "node-pty";
 import { BrowserWindow } from "electron";
 import { AgentInfo } from "./types";
 import { PTY_KILL_TIMEOUT_MS } from "./constants";
+import { FileWatcher } from "./fileWatcher";
+import { TranscriptParser } from "./transcriptParser";
 
 interface ManagedAgent {
   info: AgentInfo;
   pty: pty.IPty;
   killTimer: ReturnType<typeof setTimeout> | null;
+  watcher: FileWatcher;
+  parser: TranscriptParser;
 }
 
 export class AgentManager {
@@ -16,6 +20,10 @@ export class AgentManager {
 
   setWindow(window: BrowserWindow): void {
     this.window = window;
+    // Propagate to any already-created parsers
+    for (const agent of this.agents.values()) {
+      agent.parser.setWindow(window);
+    }
   }
 
   spawnAgent(workingDir: string): AgentInfo {
@@ -45,10 +53,22 @@ export class AgentManager {
       currentFile: null,
     };
 
+    // Create transcript parser and file watcher for this agent
+    const parser = new TranscriptParser(agentId);
+    if (this.window) {
+      parser.setWindow(this.window);
+    }
+
+    const jsonlPath = FileWatcher.resolveJsonlPath(workingDir, sessionId);
+    const watcher = new FileWatcher();
+    watcher.watch(jsonlPath, (line: string) => parser.parseLine(line));
+
     const managed: ManagedAgent = {
       info,
       pty: ptyProcess,
       killTimer: null,
+      watcher,
+      parser,
     };
 
     this.agents.set(agentId, managed);
@@ -64,6 +84,8 @@ export class AgentManager {
         clearTimeout(agent.killTimer);
         agent.killTimer = null;
       }
+      // Stop watching the JSONL file
+      agent?.watcher.stop();
       this.agents.delete(agentId);
 
       const reason = exitCode === 0 ? "process_exit" : "crash";
