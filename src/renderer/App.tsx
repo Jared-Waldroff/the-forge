@@ -2,6 +2,9 @@ import React, { useEffect, useState, useCallback, useRef } from "react";
 import { TerminalPanel } from "./terminal/TerminalPanel";
 import { useTerminalStore } from "./terminal/terminalStore";
 import { OfficeCanvas, OfficeCanvasHandle } from "./components/OfficeCanvas";
+import { AgentSidebar, AgentInfo as SidebarAgentInfo } from "./sidebar/AgentSidebar";
+import { fileTreeStore } from "./sidebar/fileTreeStore";
+import { useFileTreeStore } from "./sidebar/fileTreeStore";
 
 const MIN_TERMINAL_HEIGHT = 120;
 const DEFAULT_TERMINAL_HEIGHT = 200;
@@ -51,10 +54,30 @@ export function App(): React.ReactElement {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasHandleRef = useRef<OfficeCanvasHandle>(null);
 
-  // --- Agent created: add terminal tab + add character to office ---
+  // --- Sidebar agent list ---
+  const [sidebarAgents, setSidebarAgents] = useState<SidebarAgentInfo[]>([]);
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const { activeFiles } = useFileTreeStore();
+
+  // --- Agent created: add terminal tab + add character to office + sidebar ---
   useEffect(() => {
     const unsubCreated = window.electronAPI.onAgentCreated((event) => {
       addTab(event.agentId, event.name);
+
+      // Add to sidebar agent list
+      setSidebarAgents((prev) => {
+        if (prev.find((a) => a.agentId === event.agentId)) return prev;
+        return [
+          ...prev,
+          {
+            agentId: event.agentId,
+            title: event.name,
+            status: "active" as const,
+            workingDir: event.cwd,
+          },
+        ];
+      });
+      setSelectedAgentId(event.agentId);
 
       const numId = getOrCreateNumericId(event.agentId);
       const os = canvasHandleRef.current?.officeState;
@@ -69,10 +92,14 @@ export function App(): React.ReactElement {
     return unsubCreated;
   }, [addTab]);
 
-  // --- Agent removed: remove terminal tab + remove character ---
+  // --- Agent removed: remove terminal tab + remove character + sidebar ---
   useEffect(() => {
     const unsubRemoved = window.electronAPI.onAgentRemoved((event) => {
       removeTab(event.agentId);
+
+      // Remove from sidebar agent list
+      setSidebarAgents((prev) => prev.filter((a) => a.agentId !== event.agentId));
+      setSelectedAgentId((prev) => (prev === event.agentId ? null : prev));
 
       const numId = agentIdToNumeric.get(event.agentId);
       if (numId !== undefined) {
@@ -87,11 +114,18 @@ export function App(): React.ReactElement {
     return unsubRemoved;
   }, [removeTab]);
 
-  // --- Agent status change: update terminal tab status + office bubbles ---
+  // --- Agent status change: update terminal tab status + office bubbles + sidebar ---
   useEffect(() => {
     const unsubStatus = window.electronAPI.onAgentStatusChange((event) => {
       const status = event.status as "active" | "waiting" | "error" | "idle";
       updateTabStatus(event.agentId, status);
+
+      // Update sidebar agent status
+      setSidebarAgents((prev) =>
+        prev.map((a) =>
+          a.agentId === event.agentId ? { ...a, status } : a,
+        ),
+      );
 
       const numId = agentIdToNumeric.get(event.agentId);
       if (numId === undefined) return;
@@ -114,9 +148,28 @@ export function App(): React.ReactElement {
     return unsubStatus;
   }, [updateTabStatus]);
 
-  // --- Tool start: transition character to WORKING with tool animation ---
+  // --- Tool start: transition character to WORKING with tool animation + file tracking ---
   useEffect(() => {
     const unsubToolStart = window.electronAPI.onAgentToolStart((event) => {
+      // Track file activity for the sidebar file tree
+      const input = event.input as Record<string, unknown> | null;
+      if (input && typeof input === "object") {
+        const filePath =
+          (input.file_path as string) ||
+          (input.path as string) ||
+          (input.filename as string);
+        if (filePath) {
+          const isWrite =
+            event.tool === "Edit" ||
+            event.tool === "Write" ||
+            event.tool === "MultiEdit";
+          fileTreeStore.setFileActive(
+            filePath,
+            isWrite ? "writing" : "reading",
+          );
+        }
+      }
+
       const numId = agentIdToNumeric.get(event.agentId);
       if (numId === undefined) return;
       const os = canvasHandleRef.current?.officeState;
@@ -138,9 +191,29 @@ export function App(): React.ReactElement {
     return unsubToolStart;
   }, []);
 
-  // --- Tool done: return character to idle tool state ---
+  // --- Tool done: return character to idle tool state + update file tracking ---
   useEffect(() => {
     const unsubToolDone = window.electronAPI.onAgentToolDone((event) => {
+      // Update file activity: mark as edited (for write tools) or clear (for read tools)
+      const input = event.input as Record<string, unknown> | null;
+      if (input && typeof input === "object") {
+        const filePath =
+          (input.file_path as string) ||
+          (input.path as string) ||
+          (input.filename as string);
+        if (filePath) {
+          const isWrite =
+            event.tool === "Edit" ||
+            event.tool === "Write" ||
+            event.tool === "MultiEdit";
+          if (isWrite) {
+            fileTreeStore.markFileEdited(filePath);
+          } else {
+            fileTreeStore.clearFileActive(filePath);
+          }
+        }
+      }
+
       const numId = agentIdToNumeric.get(event.agentId);
       if (numId === undefined) return;
       const os = canvasHandleRef.current?.officeState;
@@ -185,7 +258,25 @@ export function App(): React.ReactElement {
     return () => window.removeEventListener("keydown", handler);
   }, [isMaximized, setIsMaximized]);
 
-  // "+" button handler
+  // Sidebar: select agent → switch terminal tab + highlight character
+  const handleSelectAgent = useCallback(
+    (agentId: string) => {
+      setActiveTabId(agentId);
+      setSelectedAgentId(agentId);
+
+      // Also highlight the character on the canvas
+      const numId = agentIdToNumeric.get(agentId);
+      if (numId !== undefined) {
+        const os = canvasHandleRef.current?.officeState;
+        if (os) {
+          os.selectedAgentId = numId;
+        }
+      }
+    },
+    [setActiveTabId],
+  );
+
+  // "+" button handler (used by both sidebar and fallback)
   const handleNewAgent = useCallback(async () => {
     const dir = await window.electronAPI.selectDirectory();
     if (dir) {
@@ -264,40 +355,14 @@ export function App(): React.ReactElement {
 
       {/* Main Content */}
       <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
-        {/* Sidebar */}
-        <div
-          style={{
-            width: 56,
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            paddingTop: 12,
-            borderRight: "1px solid #1a1a2e",
-            flexShrink: 0,
-          }}
-        >
-          <button
-            onClick={handleNewAgent}
-            style={{
-              width: 36,
-              height: 36,
-              borderRadius: 8,
-              border: "1px solid #2a2a3e",
-              background: "transparent",
-              color: "#9090a0",
-              fontSize: 20,
-              cursor: "pointer",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              // @ts-expect-error Electron-specific CSS property
-              WebkitAppRegion: "no-drag",
-            }}
-            title="New Agent"
-          >
-            +
-          </button>
-        </div>
+        {/* Agent Sidebar */}
+        <AgentSidebar
+          agents={sidebarAgents}
+          selectedAgentId={selectedAgentId}
+          activeFiles={activeFiles}
+          onSelectAgent={handleSelectAgent}
+          onSpawnAgent={handleNewAgent}
+        />
 
         {/* Canvas + Terminal */}
         <div style={{ display: "flex", flexDirection: "column", flex: 1 }}>

@@ -1,5 +1,7 @@
-import { app, BrowserWindow, dialog, ipcMain } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import path from "path";
+import fs from "fs";
+import { spawn } from "child_process";
 import { AgentManager } from "./agentManager";
 import { ThemeManager } from "./themeManager";
 
@@ -71,6 +73,49 @@ ipcMain.handle("pty:input", (_event, agentId: string, data: string) => {
 
 ipcMain.handle("pty:resize", (_event, agentId: string, cols: number, rows: number) => {
   agentManager.resizePty(agentId, cols, rows);
+});
+
+// ── File System IPC Handlers ──────────────────────────────────
+
+ipcMain.handle("fs:readDirectory", async (_event, dirPath: string) => {
+  try {
+    const entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
+    return entries
+      .filter((entry) => !entry.name.startsWith("."))
+      .sort((a, b) => {
+        // Directories first, then files, both alphabetical
+        if (a.isDirectory() && !b.isDirectory()) return -1;
+        if (!a.isDirectory() && b.isDirectory()) return 1;
+        return a.name.localeCompare(b.name);
+      })
+      .map((entry) => ({
+        name: entry.name,
+        path: path.join(dirPath, entry.name),
+        isDirectory: entry.isDirectory(),
+      }));
+  } catch {
+    return [];
+  }
+});
+
+ipcMain.handle("fs:openFile", async (_event, filePath: string) => {
+  try {
+    // On macOS, use 'open' command. Try default editor first, fall back to system default.
+    if (process.platform === "darwin") {
+      // Try to detect a preferred editor from common environment variables
+      const editor = process.env.VISUAL || process.env.EDITOR;
+      if (editor) {
+        spawn("open", ["-a", editor, filePath], { detached: true, stdio: "ignore" });
+      } else {
+        // Fall back to system default for the file type
+        shell.openPath(filePath);
+      }
+    } else {
+      shell.openPath(filePath);
+    }
+  } catch {
+    // Silently fail — the file may not exist or editor not found
+  }
 });
 
 // ── Theme IPC Handlers ────────────────────────────────────────
