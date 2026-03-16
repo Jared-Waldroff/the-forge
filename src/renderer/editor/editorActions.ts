@@ -196,6 +196,21 @@ export function canPlaceFurniture(
     }
   }
 
+  // If the new item is a desk/table, allow overlap with existing surface items (PCs on desks)
+  const surfaceItemTiles = new Set<string>();
+  if (entry.isDesk) {
+    for (const item of layout.furniture) {
+      if (item.uid === excludeUid) continue;
+      const itemEntry = getCatalogEntry(item.type);
+      if (!itemEntry || !itemEntry.canPlaceOnSurfaces) continue;
+      for (let dr2 = 0; dr2 < itemEntry.footprintH; dr2++) {
+        for (let dc2 = 0; dc2 < itemEntry.footprintW; dc2++) {
+          surfaceItemTiles.add(`${item.col + dc2},${item.row + dr2}`);
+        }
+      }
+    }
+  }
+
   // Check overlap -- also skip the NEW item's own background rows
   const newBgRows = entry.backgroundTiles || 0;
   for (let dr = 0; dr < entry.footprintH; dr++) {
@@ -203,7 +218,7 @@ export function canPlaceFurniture(
     if (row + dr < 0) continue; // row above map (wall items extending upward)
     for (let dc = 0; dc < entry.footprintW; dc++) {
       const key = `${col + dc},${row + dr}`;
-      if (occupied.has(key) && !deskTiles?.has(key)) return false;
+      if (occupied.has(key) && !deskTiles?.has(key) && !surfaceItemTiles.has(key)) return false;
     }
   }
 

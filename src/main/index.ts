@@ -51,7 +51,8 @@ function createWindow(): void {
 // ── IPC Handlers ──────────────────────────────────────────────
 
 ipcMain.handle("agent:spawn", (_event, workingDir: string) => {
-  const info = agentManager.spawnAgent(workingDir);
+  const skipPermissions = configStore?.get("skipPermissions") ?? false;
+  const info = agentManager.spawnAgent(workingDir, skipPermissions);
   return { agentId: info.agentId, sessionId: info.sessionId };
 });
 

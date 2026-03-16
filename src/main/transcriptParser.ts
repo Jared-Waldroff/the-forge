@@ -52,6 +52,7 @@ export class TranscriptParser {
       // Skip lines that cannot be parsed
       return;
     }
+    console.log(`[TranscriptParser] Record type=${record.type} subtype=${record.subtype || ''} agent=${this.agentId}`);
 
     if (record.type === "assistant") {
       const content = record.message?.content;
@@ -69,11 +70,25 @@ export class TranscriptParser {
         const hasToolResult = content.some((b) => b.type === "tool_result");
         if (hasToolResult) {
           this.handleToolDone();
+        } else {
+          // User submitted a prompt (array content without tool_result)
+          this.handleUserPrompt();
         }
+      } else if (typeof content === "string" || content === undefined) {
+        // User submitted a plain text prompt (content is a string, not array)
+        this.handleUserPrompt();
       }
     } else if (record.type === "system" && record.subtype === "turn_duration") {
       this.handleTurnEnd();
     }
+  }
+
+  private handleUserPrompt(): void {
+    console.log(`[TranscriptParser] >>> USER PROMPT SUBMITTED for agent ${this.agentId}`);
+    this.send("agent:statusChange", {
+      agentId: this.agentId,
+      status: "active",
+    });
   }
 
   private handleToolStart(toolName: string, input: Record<string, unknown>): void {
@@ -82,6 +97,8 @@ export class TranscriptParser {
     const filePath =
       (typeof input.file_path === "string" ? input.file_path : null) ??
       (typeof input.path === "string" ? input.path : null);
+
+    console.log(`[TranscriptParser] Tool start: ${toolName} for agent ${this.agentId}`);
 
     this.send("agent:toolStart", {
       agentId: this.agentId,

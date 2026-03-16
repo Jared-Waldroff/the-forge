@@ -183,22 +183,30 @@ export function layoutToSeats(furniture: PlacedFurniture[]): Map<string, Seat> {
     { dc: 1, dr: 0, facing: Direction.RIGHT }, // desk is right of chair -> face RIGHT
   ];
 
-  // For each chair, every footprint tile becomes a seat.
-  // Multi-tile chairs (e.g. 2-tile couches) produce multiple seats.
+  // For each chair, create seats from its footprint tiles.
+  // Lounge furniture (sofas/benches) creates one seat per tile (multiple people).
+  // Work chairs create only one seat (the first tile) to avoid visual misalignment.
   for (const item of furniture) {
     const entry = getCatalogEntry(item.type);
     if (!entry || entry.category !== 'chairs') continue;
 
+    // Classify: sofas/benches are lounge seats, chairs are work seats
+    const typeLower = item.type.toLowerCase();
+    const isLounge = typeLower.includes('sofa') || typeLower.includes('bench') || typeLower.includes('couch');
+
     let seatCount = 0;
+    // For work chairs with multi-tile footprints, use the LAST tile (bottom/right)
+    // as the seat position — that's where the seat cushion is visually.
+    const workSeatDc = !isLounge ? entry.footprintW - 1 : 0;
+    const workSeatDr = !isLounge ? entry.footprintH - 1 : 0;
     for (let dr = 0; dr < entry.footprintH; dr++) {
       for (let dc = 0; dc < entry.footprintW; dc++) {
         const tileCol = item.col + dc;
         const tileRow = item.row + dr;
 
-        // Determine facing direction:
-        // 1) Chair orientation takes priority
-        // 2) Adjacent desk direction
-        // 3) Default forward (DOWN)
+        // Work chairs: only create 1 seat at the bottom-right tile (seat cushion position)
+        if (!isLounge && (dc !== workSeatDc || dr !== workSeatDr)) continue;
+
         let facingDir: Direction = Direction.DOWN;
         if (entry.orientation) {
           facingDir = orientationToFacing(entry.orientation);
@@ -211,7 +219,6 @@ export function layoutToSeats(furniture: PlacedFurniture[]): Map<string, Seat> {
           }
         }
 
-        // First seat uses chair uid (backward compat), subsequent use uid:N
         const seatUid = seatCount === 0 ? item.uid : `${item.uid}:${seatCount}`;
         seats.set(seatUid, {
           uid: seatUid,
@@ -219,6 +226,7 @@ export function layoutToSeats(furniture: PlacedFurniture[]): Map<string, Seat> {
           seatRow: tileRow,
           facingDir,
           assigned: false,
+          isLounge,
         });
         seatCount++;
       }

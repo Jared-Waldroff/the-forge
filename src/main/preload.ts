@@ -23,8 +23,9 @@ export interface AgentRemovedEvent {
 }
 
 export interface ThemeInfo {
+  id: string;
   name: string;
-  path: string;
+  icon: string;
 }
 
 export interface AppConfig {
@@ -101,8 +102,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("theme:switch", themeName),
   getThemeList: () =>
     ipcRenderer.invoke("theme:list"),
-  onThemeLoaded: (callback: (theme: ThemeInfo) => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, data: ThemeInfo) =>
+  onThemeLoaded: (callback: (assets: unknown) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, data: unknown) =>
       callback(data);
     ipcRenderer.on("theme:loaded", listener);
     return () => ipcRenderer.removeListener("theme:loaded", listener);

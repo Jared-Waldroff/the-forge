@@ -17,9 +17,11 @@ interface ThemeInfo {
 
 interface TitleBarProps {
   onOpenSettings: () => void;
+  onToggleEditor?: () => void;
+  isEditorActive?: boolean;
 }
 
-export function TitleBar({ onOpenSettings }: TitleBarProps): React.ReactElement {
+export function TitleBar({ onOpenSettings, onToggleEditor, isEditorActive }: TitleBarProps): React.ReactElement {
   const [themes, setThemes] = useState<ThemeInfo[]>([]);
   const [currentThemeIndex, setCurrentThemeIndex] = useState(0);
 
@@ -117,6 +119,34 @@ export function TitleBar({ onOpenSettings }: TitleBarProps): React.ReactElement 
             <span>{currentTheme.name}</span>
           </button>
         )}
+
+        {/* Editor toggle */}
+        <button
+          onClick={onToggleEditor}
+          title={isEditorActive ? "Exit Editor (E)" : "Edit Layout (E)"}
+          style={{
+            background: isEditorActive ? "#3a3a6a" : "transparent",
+            border: "1px solid #2a2a4a",
+            borderRadius: 4,
+            color: isEditorActive ? "#bbbbdd" : "#8888aa",
+            fontSize: 11,
+            padding: "3px 8px",
+            cursor: "pointer",
+            display: "flex",
+            alignItems: "center",
+            gap: 4,
+            transition: "background 0.15s",
+          }}
+          onMouseEnter={(e) => {
+            if (!isEditorActive) (e.currentTarget as HTMLElement).style.background = "#2a2a4a";
+          }}
+          onMouseLeave={(e) => {
+            if (!isEditorActive) (e.currentTarget as HTMLElement).style.background = "transparent";
+          }}
+        >
+          <span>{"\u270E"}</span>
+          <span>{isEditorActive ? "Editing" : "Edit"}</span>
+        </button>
 
         {/* Settings gear */}
         <button

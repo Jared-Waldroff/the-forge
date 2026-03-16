@@ -25,9 +25,7 @@ export class FileWatcher {
    * Example: /Users/jared/my-app -> Users-jared-my-app
    */
   static resolveJsonlPath(workingDir: string, sessionId: string): string {
-    const dirPath = workingDir
-      .replace(/[^a-zA-Z0-9]/g, "-")
-      .replace(/^-+/, "");
+    const dirPath = workingDir.replace(/[^a-zA-Z0-9]/g, "-");
     return path.join(CLAUDE_PROJECTS_DIR, dirPath, `${sessionId}.jsonl`);
   }
 
@@ -49,9 +47,7 @@ export class FileWatcher {
       return;
     }
 
-    // Poll until file appears or timeout
-    const deadline = Date.now() + JSONL_WATCH_TIMEOUT_MS;
-
+    // Poll until file appears (no timeout — keep trying until watcher is stopped)
     this.pollTimer = setInterval(() => {
       if (this.stopped) {
         if (this.pollTimer !== null) {
@@ -66,16 +62,8 @@ export class FileWatcher {
           clearInterval(this.pollTimer);
           this.pollTimer = null;
         }
+        console.log(`[FileWatcher] Found JSONL file: ${filePath}`);
         startWatching();
-        return;
-      }
-
-      if (Date.now() >= deadline) {
-        if (this.pollTimer !== null) {
-          clearInterval(this.pollTimer);
-          this.pollTimer = null;
-        }
-        // Timed out waiting for file — stop silently
       }
     }, JSONL_POLL_INTERVAL_MS);
   }

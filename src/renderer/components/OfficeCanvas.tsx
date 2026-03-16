@@ -379,8 +379,41 @@ export const OfficeCanvas = forwardRef<OfficeCanvasHandle, OfficeCanvasProps>(
           applyLayout(newLayout);
         }
       } else if (es.activeTool === 'eyedropper') {
-        // Pick floor pattern + color from existing tile
         if (col < 0 || row < 0 || col >= layout.cols || row >= layout.rows) return;
+
+        // First check if there's furniture at this tile — pick its color
+        const furnItem = layout.furniture.find((f) => {
+          const entry = getCatalogEntry(f.type);
+          if (!entry) return false;
+          return col >= f.col && col < f.col + entry.footprintW &&
+                 row >= f.row && row < f.row + entry.footprintH;
+        });
+        if (furnItem?.color) {
+          // Pick furniture color → apply to selected furniture or floor color
+          if (es.selectedFurnitureUid) {
+            // Apply picked color to currently selected furniture
+            es.pushUndo(layout);
+            es.clearRedo();
+            const newLayout: OfficeLayout = {
+              ...layout,
+              furniture: layout.furniture.map((f) =>
+                f.uid === es.selectedFurnitureUid ? { ...f, color: { ...furnItem.color! } } : f,
+              ),
+            };
+            applyLayout(newLayout);
+            setSelectedFurnitureColor({ ...furnItem.color });
+          } else {
+            // Apply to floor color
+            es.floorColor = { ...furnItem.color };
+            setEditorFloorColor({ ...furnItem.color });
+          }
+          es.activeTool = 'select';
+          setEditorTool('select');
+          forceRender((n) => n + 1);
+          return;
+        }
+
+        // Otherwise pick floor pattern + color
         const idx = row * layout.cols + col;
         const pickedType = layout.tiles[idx];
         if (pickedType !== TileType.WALL && pickedType !== TileType.VOID) {
@@ -388,12 +421,25 @@ export const OfficeCanvas = forwardRef<OfficeCanvasHandle, OfficeCanvasProps>(
           setEditorTileType(pickedType);
           const colors = layout.tileColors;
           if (colors && colors[idx]) {
-            es.floorColor = { ...colors[idx]! };
-            setEditorFloorColor({ ...colors[idx]! });
+            // Apply to selected furniture or floor color
+            if (es.selectedFurnitureUid) {
+              es.pushUndo(layout);
+              es.clearRedo();
+              const newLayout: OfficeLayout = {
+                ...layout,
+                furniture: layout.furniture.map((f) =>
+                  f.uid === es.selectedFurnitureUid ? { ...f, color: { ...colors[idx]! } } : f,
+                ),
+              };
+              applyLayout(newLayout);
+              setSelectedFurnitureColor({ ...colors[idx]! });
+            } else {
+              es.floorColor = { ...colors[idx]! };
+              setEditorFloorColor({ ...colors[idx]! });
+            }
           }
-          // Switch back to tile paint after picking
-          es.activeTool = 'tile_paint';
-          setEditorTool('tile_paint');
+          es.activeTool = es.selectedFurnitureUid ? 'select' : 'tile_paint';
+          setEditorTool(es.selectedFurnitureUid ? 'select' : 'tile_paint');
         }
       }
     }, [applyLayout]);
@@ -1114,6 +1160,45 @@ export const OfficeCanvas = forwardRef<OfficeCanvasHandle, OfficeCanvasProps>(
             onWallSetChange={handleWallSetChange}
             onSelectedFurnitureColorChange={handleSelectedFurnitureColorChange}
             onFurnitureTypeChange={handleFurnitureTypeChange}
+            onPickColor={() => {
+              // Switch to eyedropper WITHOUT clearing selected furniture
+              const es = editorRef.current;
+              es.activeTool = 'eyedropper';
+              setEditorTool('eyedropper');
+            }}
+            onDeleteSelected={() => {
+              const es = editorRef.current;
+              const os = officeStateRef.current;
+              if (!os || !es.selectedFurnitureUid) return;
+              es.pushUndo(os.layout);
+              es.clearRedo();
+              const newLayout = removeFurniture(os.layout, es.selectedFurnitureUid);
+              es.selectedFurnitureUid = null;
+              setSelectedFurnitureUid(null);
+              setSelectedFurnitureColor(null);
+              applyLayout(newLayout);
+              forceRender((n) => n + 1);
+            }}
+            onRotateSelected={() => {
+              const es = editorRef.current;
+              const os = officeStateRef.current;
+              if (!os || !es.selectedFurnitureUid) return;
+              es.pushUndo(os.layout);
+              es.clearRedo();
+              const newLayout = rotateFurniture(os.layout, es.selectedFurnitureUid, 'cw');
+              if (newLayout !== os.layout) applyLayout(newLayout);
+              forceRender((n) => n + 1);
+            }}
+            onToggleSelectedState={() => {
+              const es = editorRef.current;
+              const os = officeStateRef.current;
+              if (!os || !es.selectedFurnitureUid) return;
+              es.pushUndo(os.layout);
+              es.clearRedo();
+              const newLayout = toggleFurnitureState(os.layout, es.selectedFurnitureUid);
+              if (newLayout !== os.layout) applyLayout(newLayout);
+              forceRender((n) => n + 1);
+            }}
             loadedAssets={loadedAssets}
           />
         )}

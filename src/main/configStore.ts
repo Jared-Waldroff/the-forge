@@ -17,6 +17,7 @@ export interface AppConfig {
   terminalFontSize: number;
   terminalFontFamily: string;
   firstRunComplete: boolean;
+  skipPermissions: boolean;
   [key: string]: unknown;
 }
 
@@ -28,6 +29,7 @@ const DEFAULT_CONFIG: AppConfig = {
   terminalFontSize: 13,
   terminalFontFamily: "Menlo",
   firstRunComplete: false,
+  skipPermissions: false,
 };
 
 export class ConfigStore {

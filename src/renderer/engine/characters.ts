@@ -58,6 +58,8 @@ export function createCharacter(
   seat: Seat | null,
   hueShift = 0,
   entranceTile?: { col: number; row: number } | null,
+  loungeSeatId?: string | null,
+  deskSeatId?: string | null,
 ): Character {
   // If entranceTile is provided, spawn there and walk to seat;
   // otherwise spawn directly at the seat (legacy behavior).
@@ -83,8 +85,10 @@ export function createCharacter(
     wanderTimer: 0,
     wanderCount: 0,
     wanderLimit: randomInt(WANDER_MOVES_BEFORE_REST_MIN, WANDER_MOVES_BEFORE_REST_MAX),
-    isActive: true,
+    isActive: false,
     seatId,
+    loungeSeatId: loungeSeatId ?? null,
+    deskSeatId: deskSeatId ?? null,
     bubbleType: null,
     bubbleTimer: 0,
     seatTimer: 0,
@@ -155,16 +159,13 @@ export function updateCharacter(
       // No idle animation -- static pose
       ch.frame = 0;
       if (ch.seatTimer < 0) ch.seatTimer = 0; // clear turn-end sentinel
-      // If became active, pathfind to seat
-      if (ch.isActive) {
-        if (!ch.seatId) {
-          // No seat assigned -- work in place
-          ch.state = CharacterState.WORKING;
-          ch.frame = 0;
-          ch.frameTimer = 0;
-          break;
-        }
-        const seat = seats.get(ch.seatId);
+      // If active, go to desk seat; if inactive, go to lounge seat
+      const targetSeatId = ch.isActive
+        ? (ch.deskSeatId || ch.seatId)
+        : (ch.loungeSeatId || ch.seatId);
+      if (ch.isActive && targetSeatId) {
+        ch.seatId = targetSeatId;
+        const seat = seats.get(targetSeatId);
         if (seat) {
           const path = findPath(
             ch.tileCol,
@@ -181,7 +182,7 @@ export function updateCharacter(
             ch.frame = 0;
             ch.frameTimer = 0;
           } else {
-            // Already at seat or no path -- sit down
+            // Already at seat or no path -- sit down and work
             ch.state = CharacterState.WORKING;
             ch.dir = seat.facingDir;
             ch.frame = 0;
@@ -193,9 +194,10 @@ export function updateCharacter(
       // Countdown wander timer
       ch.wanderTimer -= dt;
       if (ch.wanderTimer <= 0) {
-        // Check if we've wandered enough -- return to seat for a rest
-        if (ch.wanderCount >= ch.wanderLimit && ch.seatId) {
-          const seat = seats.get(ch.seatId);
+        // Check if we've wandered enough -- return to lounge seat for a rest
+        const restSeatId = ch.loungeSeatId || ch.seatId;
+        if (ch.wanderCount >= ch.wanderLimit && restSeatId) {
+          const seat = seats.get(restSeatId);
           if (seat) {
             const path = findPath(
               ch.tileCol,
@@ -246,6 +248,28 @@ export function updateCharacter(
         ch.frame = (ch.frame + 1) % 4;
       }
 
+      // Determine correct target seat based on active state
+      const walkTargetId = ch.isActive
+        ? (ch.deskSeatId || ch.seatId)
+        : (ch.loungeSeatId || ch.seatId);
+
+      // If active state changed, repath to correct seat immediately
+      if (walkTargetId && walkTargetId !== ch.seatId) {
+        ch.seatId = walkTargetId;
+        const newSeat = seats.get(walkTargetId);
+        if (newSeat) {
+          const repath = findPath(
+            ch.tileCol, ch.tileRow,
+            newSeat.seatCol, newSeat.seatRow,
+            tileMap, blockedTiles,
+          );
+          if (repath.length > 0) {
+            ch.path = repath;
+            ch.moveProgress = 0;
+          }
+        }
+      }
+
       if (ch.path.length === 0) {
         // Path complete -- snap to tile center and transition
         const center = tileCenter(ch.tileCol, ch.tileRow);
@@ -253,27 +277,32 @@ export function updateCharacter(
         ch.y = center.y;
 
         if (ch.isActive) {
-          if (!ch.seatId) {
-            // No seat -- work in place
+          const deskId = ch.deskSeatId || ch.seatId;
+          if (!deskId) {
+            console.log(`[WALK-ARRIVE] id=${ch.id} ACTIVE but no desk seat, working in place at (${ch.tileCol},${ch.tileRow})`);
             ch.state = CharacterState.WORKING;
           } else {
-            const seat = seats.get(ch.seatId);
+            const seat = seats.get(deskId);
+            console.log(`[WALK-ARRIVE] id=${ch.id} ACTIVE arrived at (${ch.tileCol},${ch.tileRow}) deskSeat=${deskId} seatPos=${seat ? `(${seat.seatCol},${seat.seatRow})` : 'null'} match=${seat ? (ch.tileCol === seat.seatCol && ch.tileRow === seat.seatRow) : false}`);
             if (seat && ch.tileCol === seat.seatCol && ch.tileRow === seat.seatRow) {
+              console.log(`[WALK-ARRIVE] id=${ch.id} SITTING at desk (${ch.tileCol},${ch.tileRow}) facing=${seat.facingDir}`);
               ch.state = CharacterState.WORKING;
               ch.dir = seat.facingDir;
+              ch.seatId = deskId;
             } else {
+              console.log(`[WALK-ARRIVE] id=${ch.id} NOT at desk seat, going IDLE to repath`);
               ch.state = CharacterState.IDLE;
             }
           }
         } else {
-          // Check if arrived at assigned seat -- sit down for a rest before wandering again
-          if (ch.seatId) {
-            const seat = seats.get(ch.seatId);
+          // Check if arrived at lounge seat -- sit down for a rest
+          const loungeId = ch.loungeSeatId || ch.seatId;
+          if (loungeId) {
+            const seat = seats.get(loungeId);
             if (seat && ch.tileCol === seat.seatCol && ch.tileRow === seat.seatRow) {
               ch.state = CharacterState.WORKING;
               ch.dir = seat.facingDir;
-              // seatTimer < 0 is a sentinel from setAgentActive(false) meaning
-              // "turn just ended" -- skip the long rest so idle transition is immediate
+              ch.seatId = loungeId;
               if (ch.seatTimer < 0) {
                 ch.seatTimer = 0;
               } else {
@@ -319,23 +348,24 @@ export function updateCharacter(
         ch.moveProgress = 0;
       }
 
-      // If became active while wandering, repath to seat
-      if (ch.isActive && ch.seatId) {
-        const seat = seats.get(ch.seatId);
-        if (seat) {
-          const lastStep = ch.path[ch.path.length - 1];
-          if (!lastStep || lastStep.col !== seat.seatCol || lastStep.row !== seat.seatRow) {
-            const newPath = findPath(
-              ch.tileCol,
-              ch.tileRow,
-              seat.seatCol,
-              seat.seatRow,
-              tileMap,
-              blockedTiles,
-            );
-            if (newPath.length > 0) {
-              ch.path = newPath;
-              ch.moveProgress = 0;
+      // If active and not heading to desk, repath
+      if (ch.isActive) {
+        const deskId = ch.deskSeatId || ch.seatId;
+        if (deskId) {
+          const seat = seats.get(deskId);
+          if (seat) {
+            const lastStep = ch.path[ch.path.length - 1];
+            if (!lastStep || lastStep.col !== seat.seatCol || lastStep.row !== seat.seatRow) {
+              const newPath = findPath(
+                ch.tileCol, ch.tileRow,
+                seat.seatCol, seat.seatRow,
+                tileMap, blockedTiles,
+              );
+              if (newPath.length > 0) {
+                ch.path = newPath;
+                ch.moveProgress = 0;
+                ch.seatId = deskId;
+              }
             }
           }
         }

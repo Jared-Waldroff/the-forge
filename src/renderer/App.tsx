@@ -10,6 +10,12 @@ import { SettingsModal } from "./components/SettingsModal";
 import { useToast } from "./components/Toast";
 import { ZoomControls } from "./components/ZoomControls";
 import { playNotificationChime, setMasterVolume, unlockAudio } from "./audio/soundManager";
+import { setCharacterTemplates } from "./sprites/spriteData";
+import { setFloorSprites } from "./layout/floorTiles";
+import { setWallSprites } from "./layout/wallTiles";
+import { buildDynamicCatalog } from "./layout/furnitureCatalog";
+import type { ThemeAssets } from "./bridge";
+import type { OfficeLayout } from "./types";
 
 const MIN_TERMINAL_HEIGHT = 120;
 const DEFAULT_TERMINAL_HEIGHT = 200;
@@ -92,6 +98,69 @@ export function App(): React.ReactElement {
     });
   }, []);
 
+  // --- Load theme on mount: initialize all sprite systems ---
+  useEffect(() => {
+    async function loadTheme() {
+      try {
+        const assets: ThemeAssets = await window.electronAPI.switchTheme("office");
+        if (!assets) return;
+
+        // Initialize character sprites
+        if (assets.characters?.length > 0) {
+          setCharacterTemplates(assets.characters);
+        }
+
+        // Initialize floor tile sprites
+        if (assets.floors?.length > 0) {
+          setFloorSprites(assets.floors);
+        }
+
+        // Initialize wall tile sprites (walls is a flat array of 16 bitmask pieces; wrap as one set)
+        if (assets.walls?.length > 0) {
+          setWallSprites([assets.walls]);
+        }
+
+        // Build furniture catalog from loaded manifests + sprites
+        if (assets.furnitureManifests?.length > 0 && assets.furnitureSprites) {
+          buildDynamicCatalog({
+            catalog: assets.furnitureManifests,
+            sprites: assets.furnitureSprites,
+          });
+          canvasHandleRef.current?.setLoadedAssets({
+            catalog: assets.furnitureManifests,
+            sprites: assets.furnitureSprites,
+          });
+        }
+
+        // Load the theme's default layout (or saved layout) into OfficeState
+        const os = canvasHandleRef.current?.officeState;
+        if (os) {
+          // Try saved layout first, fall back to theme's default
+          const savedLayout = await window.electronAPI.loadLayout();
+          const layoutData = savedLayout || assets.defaultLayout;
+          if (layoutData) {
+            const layout: OfficeLayout = {
+              version: 1,
+              cols: layoutData.cols as number,
+              rows: layoutData.rows as number,
+              tiles: layoutData.tiles as number[],
+              furniture: (layoutData.furniture as OfficeLayout["furniture"]) || [],
+              tileColors: (layoutData.tileColors as OfficeLayout["tileColors"]) || [],
+              layoutRevision: (layoutData.layoutRevision as number) || 1,
+            };
+            os.rebuildFromLayout(layout);
+          }
+        }
+
+        console.log("[App] Theme loaded successfully:", assets.manifest?.name);
+      } catch (err) {
+        console.error("[App] Failed to load theme:", err);
+      }
+    }
+
+    loadTheme();
+  }, []);
+
   // Unlock Web Audio on first click anywhere in the app
   useEffect(() => {
     const handler = () => {
@@ -164,7 +233,9 @@ export function App(): React.ReactElement {
         const parts = event.cwd ? event.cwd.split("/") : [];
         const folderName = parts[parts.length - 1] || event.name;
         os.addAgent(numId, undefined, undefined, undefined, false, folderName, event.cwd);
-        os.setAgentActive(numId, true);
+        // Don't activate immediately — agent starts idle at the lounge.
+        // setAgentActive(true) will be called by the transcript parser
+        // when Claude actually starts using tools.
       }
     });
     return unsubCreated;
@@ -214,6 +285,7 @@ export function App(): React.ReactElement {
         os.setAgentActive(numId, true);
         os.clearPermissionBubble(numId);
       } else if (status === "waiting") {
+        os.setAgentActive(numId, false);
         os.showWaitingBubble(numId);
         // Play notification chime if sound is enabled
         if (soundEnabledRef.current) {
@@ -257,13 +329,12 @@ export function App(): React.ReactElement {
       const os = canvasHandleRef.current?.officeState;
       if (!os) return;
 
-      // Check if this is a sub-agent tool (Task tool)
-      if (event.tool === "Task" || event.tool === "TaskCreate") {
-        // Spawn a sub-agent character
+      // Only the Agent tool dispatches real sub-agent processes
+      if (event.tool === "Agent") {
         const toolId =
-          typeof event.input === "object" && event.input !== null && "task_id" in event.input
-            ? String((event.input as Record<string, unknown>).task_id)
-            : `task-${Date.now()}`;
+          typeof event.input === "object" && event.input !== null && "description" in event.input
+            ? String((event.input as Record<string, unknown>).description)
+            : `agent-${Date.now()}`;
         os.addSubagent(numId, toolId);
       }
 
@@ -301,13 +372,10 @@ export function App(): React.ReactElement {
       const os = canvasHandleRef.current?.officeState;
       if (!os) return;
 
-      // Check if a sub-agent tool completed
-      if (event.tool === "Task" || event.tool === "TaskCreate") {
-        const toolId =
-          typeof event.input === "object" && event.input !== null && "task_id" in event.input
-            ? String((event.input as Record<string, unknown>).task_id)
-            : `task-${Date.now()}`;
-        os.removeSubagent(numId, toolId);
+      // Remove sub-agent when Agent tool completes
+      if (event.tool === "Agent") {
+        // Remove all sub-agents for this parent since toolDone doesn't carry the original ID
+        os.removeAllSubagents(numId);
       }
 
       // Clear tool (back to default typing animation)
@@ -334,6 +402,11 @@ export function App(): React.ReactElement {
       if (e.metaKey && e.shiftKey && e.key === "T") {
         e.preventDefault();
         setIsMaximized(!isMaximized);
+      }
+      // E key to toggle editor (only when not typing in an input)
+      const tag = (e.target as HTMLElement).tagName;
+      if (e.key === "e" && !e.metaKey && !e.ctrlKey && tag !== "INPUT" && tag !== "TEXTAREA") {
+        canvasHandleRef.current?.toggleEditor();
       }
     };
     window.addEventListener("keydown", handler);
@@ -416,7 +489,11 @@ export function App(): React.ReactElement {
       }}
     >
       {/* Title Bar */}
-      <TitleBar onOpenSettings={() => setSettingsOpen(true)} />
+      <TitleBar
+        onOpenSettings={() => setSettingsOpen(true)}
+        onToggleEditor={() => canvasHandleRef.current?.toggleEditor()}
+        isEditorActive={canvasHandleRef.current?.isEditorActive() ?? false}
+      />
 
       {/* Settings Modal */}
       <SettingsModal

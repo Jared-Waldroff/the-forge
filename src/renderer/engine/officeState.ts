@@ -217,18 +217,45 @@ export class OfficeState {
     return `${seat.seatCol},${seat.seatRow}`;
   }
 
-  /** Temporarily unblock a character's own seat, run fn, then re-block */
+  /** Temporarily unblock a character's owned seats (lounge + desk + current), run fn, then re-block */
   private withOwnSeatUnblocked<T>(ch: Character, fn: () => T): T {
-    const key = this.ownSeatKey(ch);
-    if (key) this.blockedTiles.delete(key);
+    const keys: string[] = [];
+    // Collect all seat keys this character owns
+    for (const sid of [ch.seatId, ch.loungeSeatId, ch.deskSeatId]) {
+      if (!sid) continue;
+      const seat = this.seats.get(sid);
+      if (seat) {
+        const k = `${seat.seatCol},${seat.seatRow}`;
+        if (!keys.includes(k)) keys.push(k);
+      }
+    }
+    // Unblock all
+    for (const k of keys) this.blockedTiles.delete(k);
     const result = fn();
-    if (key) this.blockedTiles.add(key);
+    // Re-block all
+    for (const k of keys) this.blockedTiles.add(k);
     return result;
   }
 
   private findFreeSeat(): string | null {
     for (const [uid, seat] of this.seats) {
       if (!seat.assigned) return uid;
+    }
+    return null;
+  }
+
+  /** Find a free lounge seat (sofa/bench) */
+  private findFreeLoungeSeat(): string | null {
+    for (const [uid, seat] of this.seats) {
+      if (!seat.assigned && seat.isLounge) return uid;
+    }
+    return null;
+  }
+
+  /** Find a free desk seat (work chair, not sofa/bench) */
+  private findFreeDeskSeat(): string | null {
+    for (const [uid, seat] of this.seats) {
+      if (!seat.assigned && !seat.isLounge) return uid;
     }
     return null;
   }
@@ -282,20 +309,20 @@ export class OfficeState {
       hueShift = pick.hueShift;
     }
 
-    // Try preferred seat first, then saved seat for this folder, then any free seat
-    let seatId: string | null = null;
-    if (preferredSeatId && this.seats.has(preferredSeatId)) {
-      const seat = this.seats.get(preferredSeatId)!;
-      if (!seat.assigned) {
-        seatId = preferredSeatId;
-      }
+    // Assign a permanent desk seat (agent's own workstation).
+    // Lounge seats are pooled — claimed/released dynamically.
+    const deskSeatId = this.findFreeDeskSeat();
+    if (deskSeatId) {
+      this.seats.get(deskSeatId)!.assigned = true;
     }
-    if (!seatId && workingDir) {
-      // Check saved assignments from previous session
-      seatId = this.getSavedSeatForDir(workingDir);
-    }
-    if (!seatId) {
-      seatId = this.findFreeSeat();
+
+    // Start at a random free lounge seat (or any free seat as fallback)
+    const initialLounge = this.findFreeLoungeSeat();
+    let seatId = initialLounge || this.findFreeSeat();
+    // Lounge seats are NOT marked assigned — they're shared/temporary
+    // Only mark non-lounge fallback seats
+    if (seatId && !this.seats.get(seatId)?.isLounge) {
+      this.seats.get(seatId)!.assigned = true;
     }
 
     // Determine entrance tile for walk-in animation
@@ -304,9 +331,8 @@ export class OfficeState {
     let ch: Character;
     if (seatId) {
       const seat = this.seats.get(seatId)!;
-      seat.assigned = true;
-      ch = createCharacter(id, palette, seatId, seat, hueShift, entranceTile);
-      // If spawning at entrance, pathfind to seat
+      ch = createCharacter(id, palette, seatId, seat, hueShift, entranceTile, null, deskSeatId);
+      // If spawning at entrance, pathfind to lounge seat
       if (entranceTile) {
         const path = this.withOwnSeatUnblocked(ch, () =>
           findPath(
@@ -326,7 +352,7 @@ export class OfficeState {
           ch.tileRow = seat.seatRow;
           ch.x = seat.seatCol * TILE_SIZE + TILE_SIZE / 2;
           ch.y = seat.seatRow * TILE_SIZE + TILE_SIZE / 2;
-          ch.state = CharacterState.WORKING;
+          ch.state = CharacterState.IDLE;
           ch.dir = seat.facingDir;
         }
       }
@@ -336,7 +362,7 @@ export class OfficeState {
         this.walkableTiles.length > 0
           ? this.walkableTiles[Math.floor(Math.random() * this.walkableTiles.length)]
           : { col: 1, row: 1 };
-      ch = createCharacter(id, palette, null, null, hueShift);
+      ch = createCharacter(id, palette, null, null, hueShift, null, null, deskSeatId);
       ch.x = spawn.col * TILE_SIZE + TILE_SIZE / 2;
       ch.y = spawn.row * TILE_SIZE + TILE_SIZE / 2;
       ch.tileCol = spawn.col;
@@ -362,10 +388,12 @@ export class OfficeState {
     if (!ch) return;
     if (ch.matrixEffect === 'despawn') return; // already despawning
     if (ch.pendingExit) return; // already walking to exit
-    // Free seat and clear selection immediately
-    if (ch.seatId) {
-      const seat = this.seats.get(ch.seatId);
-      if (seat) seat.assigned = false;
+    // Free all assigned seats
+    for (const sid of [ch.seatId, ch.loungeSeatId, ch.deskSeatId]) {
+      if (sid) {
+        const s = this.seats.get(sid);
+        if (s) s.assigned = false;
+      }
     }
     if (this.selectedAgentId === id) this.selectedAgentId = null;
     if (this.cameraFollowId === id) this.cameraFollowId = null;
@@ -630,17 +658,81 @@ export class OfficeState {
 
   setAgentActive(id: number, active: boolean): void {
     const ch = this.characters.get(id);
-    if (ch) {
-      ch.isActive = active;
-      if (!active) {
-        // Sentinel -1: signals turn just ended, skip next seat rest timer.
-        // Prevents the WALK handler from setting a 2-4 min rest on arrival.
+    if (!ch) {
+      console.warn(`[setAgentActive] No character for id=${id}`);
+      return;
+    }
+
+    // Skip if already in the desired state (avoid re-pathing jitter)
+    if (ch.isActive === active) return;
+
+    ch.isActive = active;
+
+    if (active) {
+      // Go to agent's permanent desk seat
+      if (ch.deskSeatId) {
+        const deskSeat = this.seats.get(ch.deskSeatId);
+        if (deskSeat) {
+          ch.seatId = ch.deskSeatId;
+          const path = this.withOwnSeatUnblocked(ch, () =>
+            findPath(ch.tileCol, ch.tileRow, deskSeat.seatCol, deskSeat.seatRow, this.tileMap, this.blockedTiles),
+          );
+          if (path.length > 0) {
+            ch.path = path;
+            ch.moveProgress = 0;
+            ch.state = CharacterState.WALK;
+            ch.frame = 0;
+            ch.frameTimer = 0;
+          } else {
+            // Teleport if no path
+            ch.tileCol = deskSeat.seatCol;
+            ch.tileRow = deskSeat.seatRow;
+            ch.x = deskSeat.seatCol * TILE_SIZE + TILE_SIZE / 2;
+            ch.y = deskSeat.seatRow * TILE_SIZE + TILE_SIZE / 2;
+            ch.state = CharacterState.WORKING;
+            ch.dir = deskSeat.facingDir;
+            ch.frame = 0;
+            ch.frameTimer = 0;
+          }
+        }
+      } else {
+        // No desk seat assigned (more agents than desks) — work in place
+        ch.state = CharacterState.WORKING;
+        ch.frame = 0;
+        ch.frameTimer = 0;
+      }
+    } else {
+      // Done working — go to a random free lounge seat
+      const loungeId = this.findFreeLoungeSeat();
+      if (loungeId) {
+        const loungeSeat = this.seats.get(loungeId)!;
+        ch.seatId = loungeId;
+        ch.loungeSeatId = loungeId; // remember current lounge spot
+        ch.seatTimer = -1;
+        const path = this.withOwnSeatUnblocked(ch, () =>
+          findPath(ch.tileCol, ch.tileRow, loungeSeat.seatCol, loungeSeat.seatRow, this.tileMap, this.blockedTiles),
+        );
+        if (path.length > 0) {
+          ch.path = path;
+          ch.moveProgress = 0;
+          ch.state = CharacterState.WALK;
+          ch.frame = 0;
+          ch.frameTimer = 0;
+        } else {
+          ch.state = CharacterState.IDLE;
+          ch.frame = 0;
+          ch.frameTimer = 0;
+        }
+      } else {
+        // No lounge seats — just go idle
         ch.seatTimer = -1;
         ch.path = [];
         ch.moveProgress = 0;
+        ch.state = CharacterState.IDLE;
       }
-      this.rebuildFurnitureInstances();
     }
+
+    this.rebuildFurnitureInstances();
   }
 
   /** Rebuild furniture instances with auto-state applied (active agents turn electronics ON) */
@@ -853,18 +945,20 @@ export class OfficeState {
   }
 
   /**
-   * Get the entrance tile position. Looks for the first walkable tile on
-   * the bottom row, then right column, then left column. Falls back to
-   * the first walkable tile or (0, 0).
+   * Get the entrance tile position. Looks for walkable tiles on the bottom
+   * row, preferring the center of the right half (door location).
+   * Falls back to any bottom-row tile, then edges, then first walkable.
    */
   getEntranceTile(): { col: number; row: number } | null {
     const rows = this.tileMap.length;
     const cols = rows > 0 ? this.tileMap[0].length : 0;
     if (rows === 0 || cols === 0) return null;
 
-    // Try bottom row first (typical entrance location)
-    for (let c = 0; c < cols; c++) {
-      if (isWalkable(c, rows - 1, this.tileMap, this.blockedTiles)) {
+    // Try bottom row, scanning from the center-right outward (door is typically here)
+    const midRight = Math.floor(cols * 0.7);
+    for (let offset = 0; offset < cols; offset++) {
+      const c = midRight + (offset % 2 === 0 ? offset / 2 : -Math.ceil(offset / 2));
+      if (c >= 0 && c < cols && isWalkable(c, rows - 1, this.tileMap, this.blockedTiles)) {
         return { col: c, row: rows - 1 };
       }
     }
@@ -872,12 +966,6 @@ export class OfficeState {
     for (let r = rows - 1; r >= 0; r--) {
       if (isWalkable(cols - 1, r, this.tileMap, this.blockedTiles)) {
         return { col: cols - 1, row: r };
-      }
-    }
-    // Try left column
-    for (let r = rows - 1; r >= 0; r--) {
-      if (isWalkable(0, r, this.tileMap, this.blockedTiles)) {
-        return { col: 0, row: r };
       }
     }
     // Fallback: first walkable tile

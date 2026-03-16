@@ -20,6 +20,7 @@ export function SettingsModal({
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [masterVolume, setMasterVolume] = useState(80);
   const [terminalFontSize, setTerminalFontSize] = useState(13);
+  const [skipPermissions, setSkipPermissions] = useState(false);
 
   // Load settings on mount / when opened
   useEffect(() => {
@@ -33,6 +34,8 @@ export function SettingsModal({
         setMasterVolume(config.masterVolume as number);
       if (config.terminalFontSize !== undefined)
         setTerminalFontSize(config.terminalFontSize as number);
+      if (config.skipPermissions !== undefined)
+        setSkipPermissions(config.skipPermissions as boolean);
     });
   }, [isOpen]);
 
@@ -260,6 +263,61 @@ export function SettingsModal({
               }}
               style={{ ...inputStyle, width: 60, textAlign: "center" }}
             />
+          </div>
+        </Section>
+
+        {/* Agent */}
+        <Section title="Agent">
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+            }}
+          >
+            <div>
+              <span>Skip Permissions</span>
+              <div
+                style={{
+                  fontSize: 10,
+                  color: "#666680",
+                  marginTop: 2,
+                }}
+              >
+                Runs claude with --dangerously-skip-permissions
+              </div>
+            </div>
+            <button
+              onClick={() => {
+                const next = !skipPermissions;
+                setSkipPermissions(next);
+                updateConfig("skipPermissions", next);
+              }}
+              style={{
+                background: skipPermissions ? "#a53a3a" : "#333345",
+                border: "none",
+                borderRadius: 12,
+                width: 40,
+                height: 22,
+                cursor: "pointer",
+                position: "relative",
+                transition: "background 0.2s",
+                flexShrink: 0,
+              }}
+            >
+              <div
+                style={{
+                  position: "absolute",
+                  top: 2,
+                  left: skipPermissions ? 20 : 2,
+                  width: 18,
+                  height: 18,
+                  borderRadius: "50%",
+                  background: "#e0e0ee",
+                  transition: "left 0.2s",
+                }}
+              />
+            </button>
           </div>
         </Section>
 

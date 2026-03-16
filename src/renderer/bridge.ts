@@ -21,8 +21,49 @@ export interface AgentRemovedEvent {
 }
 
 export interface ThemeInfo {
+  id: string;
   name: string;
-  path: string;
+  icon: string;
+}
+
+export interface ThemeAssets {
+  manifest: {
+    id: string;
+    name: string;
+    description: string;
+    icon: string;
+    palette: { primary: string; secondary: string; background: string; accent: string };
+    characters: { types: string[] };
+    entrance: { type: string; animation: string };
+    meetingArea: { type: string; radius: number };
+  };
+  characters: Array<{ down: string[][][]; up: string[][][]; right: string[][][] }>;
+  floors: string[][][];
+  walls: string[][][];
+  furnitureManifests: Array<{
+    id: string;
+    name: string;
+    label: string;
+    category: string;
+    file: string;
+    width: number;
+    height: number;
+    footprintW: number;
+    footprintH: number;
+    isDesk: boolean;
+    canPlaceOnWalls: boolean;
+    canPlaceOnSurfaces?: boolean;
+    backgroundTiles?: number;
+    groupId?: string;
+    orientation?: string;
+    state?: string;
+    mirrorSide?: boolean;
+    rotationScheme?: string;
+    animationGroup?: string;
+    frame?: number;
+  }>;
+  furnitureSprites: Record<string, string[][]>;
+  defaultLayout: Record<string, unknown> | null;
 }
 
 export interface AppConfig {
@@ -58,9 +99,9 @@ export interface ElectronAPI {
   onAgentRemoved(callback: (event: AgentRemovedEvent) => void): () => void;
 
   // Theme
-  switchTheme(themeName: string): Promise<void>;
+  switchTheme(themeName: string): Promise<ThemeAssets>;
   getThemeList(): Promise<ThemeInfo[]>;
-  onThemeLoaded(callback: (theme: ThemeInfo) => void): () => void;
+  onThemeLoaded(callback: (assets: ThemeAssets) => void): () => void;
 
   // Layout
   saveLayout(layout: unknown): Promise<void>;

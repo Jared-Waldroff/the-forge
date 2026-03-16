@@ -26,13 +26,16 @@ export class AgentManager {
     }
   }
 
-  spawnAgent(workingDir: string): AgentInfo {
+  spawnAgent(workingDir: string, skipPermissions = false): AgentInfo {
     const agentId = crypto.randomUUID();
     const sessionId = crypto.randomUUID();
 
     const shell = process.env.SHELL || "/bin/zsh";
+    const claudeArgs = skipPermissions
+      ? `claude --session-id ${sessionId} --dangerously-skip-permissions`
+      : `claude --session-id ${sessionId}`;
 
-    const ptyProcess = pty.spawn(shell, ["-l", "-c", `claude --session-id ${sessionId}`], {
+    const ptyProcess = pty.spawn(shell, ["-l", "-c", claudeArgs], {
       name: "xterm-256color",
       cols: 120,
       rows: 30,
@@ -60,6 +63,7 @@ export class AgentManager {
     }
 
     const jsonlPath = FileWatcher.resolveJsonlPath(workingDir, sessionId);
+    console.log(`[AgentManager] Watching JSONL: ${jsonlPath}`);
     const watcher = new FileWatcher();
     watcher.watch(jsonlPath, (line: string) => parser.parseLine(line));
 

@@ -63,6 +63,8 @@ export interface Seat {
   /** Direction character faces when sitting (toward adjacent desk) */
   facingDir: Direction;
   assigned: boolean;
+  /** Whether this seat is a lounge seat (sofa/bench) vs a work seat (desk chair) */
+  isLounge: boolean;
 }
 
 export interface FurnitureInstance {
@@ -171,6 +173,10 @@ export interface Character {
   isActive: boolean;
   /** Assigned seat uid, or null if no seat */
   seatId: string | null;
+  /** Lounge seat uid (couch/sofa) for idle resting */
+  loungeSeatId: string | null;
+  /** Desk seat uid (work chair) for active working */
+  deskSeatId: string | null;
   /** Active speech bubble type, or null if none showing */
   bubbleType: 'permission' | 'waiting' | null;
   /** Countdown timer for bubble (waiting: 2->0, permission: unused) */

@@ -73,6 +73,10 @@ interface EditorToolbarProps {
   onWallSetChange: (setIndex: number) => void;
   onSelectedFurnitureColorChange: (color: FloorColor | null) => void;
   onFurnitureTypeChange: (type: string) => void;
+  onDeleteSelected?: () => void;
+  onRotateSelected?: () => void;
+  onToggleSelectedState?: () => void;
+  onPickColor?: () => void;
   loadedAssets?: LoadedAssetData;
 }
 
@@ -199,40 +203,156 @@ function WallSetPreview({
   );
 }
 
-/** Slider control for a single color parameter */
-function ColorSlider({
-  label,
-  value,
-  min,
-  max,
+/** HSL to hex for swatch preview */
+function hslToHex(h: number, s: number, l: number): string {
+  const sf = s / 100;
+  const lf = l / 100;
+  const c = (1 - Math.abs(2 * lf - 1)) * sf;
+  const x = c * (1 - Math.abs((h / 60) % 2 - 1));
+  const m = lf - c / 2;
+  let r = 0, g = 0, b = 0;
+  if (h < 60) { r = c; g = x; }
+  else if (h < 120) { r = x; g = c; }
+  else if (h < 180) { g = c; b = x; }
+  else if (h < 240) { g = x; b = c; }
+  else if (h < 300) { r = x; b = c; }
+  else { r = c; b = x; }
+  const toHex = (v: number) => Math.round((v + m) * 255).toString(16).padStart(2, '0');
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+/** Preset color swatches — rows of hues at different saturations */
+const COLOR_PRESETS: Array<{ h: number; s: number; label: string }> = [
+  // Neutrals
+  { h: 0, s: 0, label: 'Gray' },
+  { h: 30, s: 10, label: 'Warm Gray' },
+  { h: 210, s: 10, label: 'Cool Gray' },
+  // Vivid row
+  { h: 0, s: 65, label: 'Red' },
+  { h: 15, s: 65, label: 'Rust' },
+  { h: 30, s: 65, label: 'Orange' },
+  { h: 45, s: 65, label: 'Gold' },
+  { h: 55, s: 65, label: 'Yellow' },
+  { h: 80, s: 65, label: 'Lime' },
+  { h: 120, s: 65, label: 'Green' },
+  { h: 160, s: 65, label: 'Emerald' },
+  { h: 180, s: 65, label: 'Teal' },
+  { h: 200, s: 65, label: 'Sky' },
+  { h: 220, s: 65, label: 'Blue' },
+  { h: 245, s: 65, label: 'Indigo' },
+  { h: 270, s: 65, label: 'Purple' },
+  { h: 295, s: 65, label: 'Violet' },
+  { h: 325, s: 65, label: 'Magenta' },
+  { h: 345, s: 65, label: 'Pink' },
+  // Muted row
+  { h: 0, s: 30, label: 'Muted Red' },
+  { h: 25, s: 40, label: 'Brown' },
+  { h: 35, s: 35, label: 'Tan' },
+  { h: 50, s: 30, label: 'Khaki' },
+  { h: 90, s: 25, label: 'Sage' },
+  { h: 150, s: 25, label: 'Moss' },
+  { h: 200, s: 30, label: 'Steel' },
+  { h: 220, s: 25, label: 'Slate' },
+  { h: 260, s: 25, label: 'Plum' },
+  { h: 330, s: 30, label: 'Mauve' },
+];
+
+/** Color picker with swatch grid + fine-tune sliders */
+function ColorPicker({
+  color,
   onChange,
 }: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  onChange: (v: number) => void;
+  color: FloorColor;
+  onChange: (color: FloorColor) => void;
 }) {
+  const [showSliders, setShowSliders] = useState(false);
+
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-      <span
-        style={{ fontSize: '20px', color: '#999', width: 28, textAlign: 'right', flexShrink: 0 }}
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 6,
+        padding: '6px',
+        background: '#181828',
+        border: '2px solid #4a4a6a',
+        borderRadius: 0,
+      }}
+    >
+      {/* Color swatches */}
+      <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap', maxWidth: 240 }}>
+        {COLOR_PRESETS.map((preset) => {
+          const isSelected = Math.abs(color.h - preset.h) < 5 && Math.abs(color.s - preset.s) < 10;
+          const previewHex = hslToHex(preset.h, preset.s, 45);
+          return (
+            <button
+              key={preset.label}
+              onClick={() => onChange({ ...color, h: preset.h, s: preset.s })}
+              title={preset.label}
+              style={{
+                width: 20,
+                height: 20,
+                background: previewHex,
+                border: isSelected ? '2px solid #fff' : '2px solid #333',
+                borderRadius: 2,
+                cursor: 'pointer',
+                padding: 0,
+              }}
+            />
+          );
+        })}
+      </div>
+      {/* Brightness slider */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <span style={{ fontSize: 10, color: '#888', width: 14 }}>{"☀"}</span>
+        <input
+          type="range"
+          min={-100}
+          max={100}
+          value={color.b}
+          onChange={(e) => onChange({ ...color, b: Number(e.target.value) })}
+          style={{ flex: 1, height: 10, accentColor: 'rgba(90, 140, 255, 0.8)' }}
+        />
+      </div>
+      {/* Fine-tune toggle */}
+      <button
+        style={{ ...btnStyle, fontSize: '10px', padding: '2px 6px', alignSelf: 'flex-start' }}
+        onClick={() => setShowSliders((v) => !v)}
       >
-        {label}
-      </span>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        style={{ flex: 1, height: 12, accentColor: 'rgba(90, 140, 255, 0.8)' }}
-      />
-      <span
-        style={{ fontSize: '20px', color: '#999', width: 48, textAlign: 'right', flexShrink: 0 }}
-      >
-        {value}
-      </span>
+        {showSliders ? 'Hide' : 'Fine Tune'}
+      </button>
+      {showSliders && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <span style={{ fontSize: 9, color: '#888', width: 14 }}>H</span>
+            <input type="range" min={0} max={360} value={color.h}
+              onChange={(e) => onChange({ ...color, h: Number(e.target.value) })}
+              style={{ flex: 1, height: 8, accentColor: 'rgba(90, 140, 255, 0.8)' }} />
+            <span style={{ fontSize: 9, color: '#666', width: 26, textAlign: 'right' }}>{color.h}</span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <span style={{ fontSize: 9, color: '#888', width: 14 }}>S</span>
+            <input type="range" min={0} max={100} value={color.s}
+              onChange={(e) => onChange({ ...color, s: Number(e.target.value) })}
+              style={{ flex: 1, height: 8, accentColor: 'rgba(90, 140, 255, 0.8)' }} />
+            <span style={{ fontSize: 9, color: '#666', width: 26, textAlign: 'right' }}>{color.s}</span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <span style={{ fontSize: 9, color: '#888', width: 14 }}>B</span>
+            <input type="range" min={-100} max={100} value={color.b}
+              onChange={(e) => onChange({ ...color, b: Number(e.target.value) })}
+              style={{ flex: 1, height: 8, accentColor: 'rgba(90, 140, 255, 0.8)' }} />
+            <span style={{ fontSize: 9, color: '#666', width: 26, textAlign: 'right' }}>{color.b}</span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <span style={{ fontSize: 9, color: '#888', width: 14 }}>C</span>
+            <input type="range" min={-100} max={100} value={color.c}
+              onChange={(e) => onChange({ ...color, c: Number(e.target.value) })}
+              style={{ flex: 1, height: 8, accentColor: 'rgba(90, 140, 255, 0.8)' }} />
+            <span style={{ fontSize: 9, color: '#666', width: 26, textAlign: 'right' }}>{color.c}</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -255,6 +375,10 @@ export function EditorToolbar({
   onWallSetChange,
   onSelectedFurnitureColorChange,
   onFurnitureTypeChange,
+  onDeleteSelected,
+  onRotateSelected,
+  onToggleSelectedState,
+  onPickColor,
   loadedAssets,
 }: EditorToolbarProps) {
   const [activeCategory, setActiveCategory] = useState<FurnitureCategory>('desks');
@@ -345,6 +469,13 @@ export function EditorToolbar({
       {/* Tool row -- at the bottom */}
       <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
         <button
+          style={activeTool === EditTool.SELECT ? activeBtnStyle : btnStyle}
+          onClick={() => onToolChange(EditTool.SELECT)}
+          title="Select furniture (click to select, drag to move, Del to remove)"
+        >
+          Select
+        </button>
+        <button
           style={isFloorActive ? activeBtnStyle : btnStyle}
           onClick={() => onToolChange(EditTool.TILE_PAINT)}
           title="Paint floor tiles"
@@ -374,6 +505,28 @@ export function EditorToolbar({
         </button>
       </div>
 
+      {/* Action buttons when furniture is selected */}
+      {selectedFurnitureUid && (
+        <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button style={btnStyle} onClick={onRotateSelected} title="Rotate (R)">
+            Rotate
+          </button>
+          <button style={btnStyle} onClick={onToggleSelectedState} title="Toggle state (T) — e.g. PC on/off">
+            Toggle
+          </button>
+          <button
+            style={activeTool === EditTool.EYEDROPPER ? activeBtnStyle : btnStyle}
+            onClick={onPickColor}
+            title="Pick color from any item on the map"
+          >
+            Pick
+          </button>
+          <button style={{ ...btnStyle, color: '#ff6666' }} onClick={onDeleteSelected} title="Delete (Del)">
+            Delete
+          </button>
+        </div>
+      )}
+
       {/* Sub-panel: Floor tiles -- stacked bottom-to-top via column-reverse */}
       {isFloorActive && (
         <div style={{ display: 'flex', flexDirection: 'column-reverse', gap: 6 }}>
@@ -395,48 +548,9 @@ export function EditorToolbar({
             </button>
           </div>
 
-          {/* Color controls (collapsible) -- above Wall/Color/Pick */}
+          {/* Color picker (collapsible) */}
           {showColor && (
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 3,
-                padding: '4px 6px',
-                background: '#181828',
-                border: '2px solid #4a4a6a',
-                borderRadius: 0,
-              }}
-            >
-              <ColorSlider
-                label="H"
-                value={floorColor.h}
-                min={0}
-                max={360}
-                onChange={(v) => handleColorChange('h', v)}
-              />
-              <ColorSlider
-                label="S"
-                value={floorColor.s}
-                min={0}
-                max={100}
-                onChange={(v) => handleColorChange('s', v)}
-              />
-              <ColorSlider
-                label="B"
-                value={floorColor.b}
-                min={-100}
-                max={100}
-                onChange={(v) => handleColorChange('b', v)}
-              />
-              <ColorSlider
-                label="C"
-                value={floorColor.c}
-                min={-100}
-                max={100}
-                onChange={(v) => handleColorChange('c', v)}
-              />
-            </div>
+            <ColorPicker color={floorColor} onChange={onFloorColorChange} />
           )}
 
           {/* Floor pattern horizontal carousel -- at the top */}
@@ -476,48 +590,9 @@ export function EditorToolbar({
             </button>
           </div>
 
-          {/* Color controls (collapsible) */}
+          {/* Color picker (collapsible) */}
           {showWallColor && (
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 3,
-                padding: '4px 6px',
-                background: '#181828',
-                border: '2px solid #4a4a6a',
-                borderRadius: 0,
-              }}
-            >
-              <ColorSlider
-                label="H"
-                value={wallColor.h}
-                min={0}
-                max={360}
-                onChange={(v) => handleWallColorChange('h', v)}
-              />
-              <ColorSlider
-                label="S"
-                value={wallColor.s}
-                min={0}
-                max={100}
-                onChange={(v) => handleWallColorChange('s', v)}
-              />
-              <ColorSlider
-                label="B"
-                value={wallColor.b}
-                min={-100}
-                max={100}
-                onChange={(v) => handleWallColorChange('b', v)}
-              />
-              <ColorSlider
-                label="C"
-                value={wallColor.c}
-                min={-100}
-                max={100}
-                onChange={(v) => handleWallColorChange('c', v)}
-              />
-            </div>
+            <ColorPicker color={wallColor} onChange={onWallColorChange} />
           )}
 
           {/* Wall set picker -- horizontal carousel at the top */}
@@ -655,90 +730,10 @@ export function EditorToolbar({
             )}
           </div>
           {showFurnitureColor && (
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 3,
-                padding: '4px 6px',
-                background: '#181828',
-                border: '2px solid #4a4a6a',
-                borderRadius: 0,
-              }}
-            >
-              {effectiveColor.colorize ? (
-                <>
-                  <ColorSlider
-                    label="H"
-                    value={effectiveColor.h}
-                    min={0}
-                    max={360}
-                    onChange={(v) => handleSelFurnColorChange('h', v)}
-                  />
-                  <ColorSlider
-                    label="S"
-                    value={effectiveColor.s}
-                    min={0}
-                    max={100}
-                    onChange={(v) => handleSelFurnColorChange('s', v)}
-                  />
-                </>
-              ) : (
-                <>
-                  <ColorSlider
-                    label="H"
-                    value={effectiveColor.h}
-                    min={-180}
-                    max={180}
-                    onChange={(v) => handleSelFurnColorChange('h', v)}
-                  />
-                  <ColorSlider
-                    label="S"
-                    value={effectiveColor.s}
-                    min={-100}
-                    max={100}
-                    onChange={(v) => handleSelFurnColorChange('s', v)}
-                  />
-                </>
-              )}
-              <ColorSlider
-                label="B"
-                value={effectiveColor.b}
-                min={-100}
-                max={100}
-                onChange={(v) => handleSelFurnColorChange('b', v)}
-              />
-              <ColorSlider
-                label="C"
-                value={effectiveColor.c}
-                min={-100}
-                max={100}
-                onChange={(v) => handleSelFurnColorChange('c', v)}
-              />
-              <label
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 4,
-                  fontSize: '20px',
-                  color: '#999',
-                  cursor: 'pointer',
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={!!effectiveColor.colorize}
-                  onChange={(e) =>
-                    onSelectedFurnitureColorChange({
-                      ...effectiveColor,
-                      colorize: e.target.checked || undefined,
-                    })
-                  }
-                  style={{ accentColor: 'rgba(90, 140, 255, 0.8)' }}
-                />
-                Colorize
-              </label>
-            </div>
+            <ColorPicker
+              color={effectiveColor}
+              onChange={(c) => onSelectedFurnitureColorChange(c)}
+            />
           )}
         </div>
       )}
